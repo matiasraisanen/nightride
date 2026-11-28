@@ -39,6 +39,7 @@ Source: "..\dist\nightride\*"; DestDir: "{app}"; Flags: ignoreversion recursesub
 [InstallDelete]
 ; Files of an older version that the new one doesn't have, like VLC plugins left out since
 Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\vlc"
 
 [Icons]
 ; nightride.exe is a terminal program, so Windows opens it in the terminal: Windows Terminal on

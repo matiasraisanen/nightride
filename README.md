@@ -14,7 +14,7 @@ This is an unofficial player, not made by Nightride FM. The music and the song i
 - A stereo VU meter that measures the music itself
 - Seven colour themes, from synthwave neon to a green CRT monitor
 - Works with the keyboard and the mouse
-- Linux and Windows, with a stand-alone version for Windows that needs nothing installed
+- Linux and Windows, as stand-alone programs that need nothing else installed
 
 ## Install
 
@@ -26,13 +26,25 @@ This is an unofficial player, not made by Nightride FM. The music and the song i
 
 Windows may say *Windows protected your PC*, because the installer isn't signed with a paid certificate. Click *More info*, then *Run anyway*. *Installed apps* in the Windows settings uninstalls it.
 
-Or, to run it without installing, download `nightride-windows.zip`, unzip it anywhere, keep the files together, and double-click `nightride.exe`.
-
 Python and VLC are included, so nothing else needs to be installed. It looks best in [Windows Terminal](https://aka.ms/terminal), the default terminal on Windows 11.
 
 ### Linux
 
-The player needs [VLC](https://www.videolan.org/vlc/) for the audio, and [uv](https://docs.astral.sh/uv/) to install it.
+1. Download `nightride-linux-x86_64` from the [latest release](https://github.com/matiasraisanen/nightride/releases/latest).
+2. Make it runnable, and put it where your terminal finds it as the `nightride` command:
+
+       chmod +x nightride-linux-x86_64
+       mv nightride-linux-x86_64 ~/.local/bin/nightride
+
+3. Run it from any terminal:
+
+       nightride
+
+Python and VLC are included, so nothing else needs to be installed. It runs on 64-bit PCs with glibc 2.36 or newer: Debian 12, Ubuntu 22.10, Fedora 37 and later. On older ones, such as Ubuntu 22.04, install it with uv instead. The VU meter needs `parec` and `pactl`, which come with PulseAudio and PipeWire on most desktops.
+
+#### With uv
+
+Or install it with [uv](https://docs.astral.sh/uv/), which keeps it up to date with the code. This needs [VLC](https://www.videolan.org/vlc/) installed for the audio.
 
 1. Install VLC. On Debian and Ubuntu:
 
@@ -64,20 +76,28 @@ On Windows, this needs VLC installed, and 64-bit VLC if your Python is 64-bit.
 
 Change the station with **←** **→** or **1**–**7**, and the volume with **↑** **↓**. **F10** opens the menus, and **F1** shows all the keys.
 
-The user manual, [MANUAL.txt](./MANUAL.txt), tells the rest: the keys and menus, Recently played, Find this song, the mouse, the song info sync, Stream info, the settings and files, the command line options, and troubleshooting. In the player, *Help* → *User manual* opens it in your text editor. It comes with the Windows version too.
+The user manual, [MANUAL.txt](./MANUAL.txt), tells the rest: the keys and menus, Recently played, Find this song, the mouse, the song info sync, Stream info, the settings and files, the command line options, and troubleshooting. In the player, *Help* → *User manual* opens it in your text editor. It comes with the stand-alone versions too.
 
-## Building the Windows version
+## Building the stand-alone versions
 
-On Windows, with [uv](https://docs.astral.sh/uv/) or 64-bit Python installed, in the project folder:
+Both pack the player, Python and VLC together with [PyInstaller](https://pyinstaller.org/), and need [uv](https://docs.astral.sh/uv/) or Python installed.
+
+**Windows**, with 64-bit Python if not uv, in the project folder:
 
     powershell -ExecutionPolicy Bypass -File windows\build.ps1
 
-It downloads VLC, checks it, and packs the player, Python and VLC together with [PyInstaller](https://pyinstaller.org/). The result is in `dist\nightride\`, and zipped as `dist\nightride-windows.zip`. With [Inno Setup 6](https://jrsoftware.org/isinfo.php) installed, it also makes the installer `dist\nightride-setup.exe` ([windows/nightride.iss](./windows/nightride.iss)).
+It downloads VLC, checks it, and puts the player in `dist\nightride\`. With [Inno Setup 6](https://jrsoftware.org/isinfo.php) installed, it also makes the installer `dist\nightride-setup.exe` ([windows/nightride.iss](./windows/nightride.iss)).
 
-GitHub builds them too, on a Windows machine ([.github/workflows/windows.yml](./.github/workflows/windows.yml)):
+**Linux**, with VLC's library and plugins installed (on Debian and Ubuntu, `sudo apt install libvlc5 vlc-plugin-base`):
 
-- **For a release:** set the version in `pyproject.toml` and `VERSION` in `radio.py`, then publish a release whose tag is that version, like `v2.0.0`. The build attaches `nightride-setup.exe` and `nightride-windows.zip` to the release.
-- **To try a build:** pull requests are built, and *Actions* → *Windows build* → *Run workflow* builds any branch. The files are a download on the run.
+    linux/build.sh
+
+It takes the VLC plugins needed for an internet radio stream, and makes the one-file program `dist/nightride-linux-x86_64`. That runs on Linux versions with the same or a newer glibc than the build machine's.
+
+GitHub builds both ([.github/workflows/build.yml](./.github/workflows/build.yml)), the Linux one on Debian 12, and tries each by playing a station for a few seconds:
+
+- **For a release:** set the version in `pyproject.toml` and `VERSION` in `radio.py`, then publish a release whose tag is that version, like `v2.0.0`. The build attaches `nightride-setup.exe` and `nightride-linux-x86_64` to the release.
+- **To try a build:** pull requests are built, and *Actions* → *Build* → *Run workflow* builds any branch. The files are a download on the run.
 
 The icon is [windows/nightride.svg](./windows/nightride.svg), and [windows/nightride-alt.svg](./windows/nightride-alt.svg) is a spare in other colours. After changing the icon, `python windows/make_icon.py` (with `cairosvg` and `pillow` installed) makes `windows/nightride.ico` again.
 

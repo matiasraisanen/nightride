@@ -1,0 +1,109 @@
+# Builds the stand-alone programs, with Python and VLC inside: the Windows installer
+# nightride-setup.exe (windows/build.ps1) and the Linux program nightride-linux-x86_64
+# (linux/build.sh). Each is tried by playing a station for a few seconds, which needs
+# stream.nightride.fm to be up.
+# - Publishing a release on GitHub attaches them to the release.
+# - Pull requests and running it by hand (Actions > Build > Run workflow) keep them as a download
+#   on the run, for trying a build without a release.
+name: Build
+
+on:
+  release:
+    types: [published]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    # Comes with Inno Setup 6
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      - name: Build
+        shell: pwsh
+        run: windows\build.ps1
+
+      # So a build missing part of VLC fails here
+      - name: Try the build
+        shell: pwsh
+        run: |
+          dist\nightride\nightride.exe --test-stream chillsynth --no-sound
+          if ($LASTEXITCODE -ne 0) { throw "The built player could not play a stream" }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightride-windows
+          path: dist/nightride-setup.exe
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-latest
+    # The program runs on Linux versions with the glibc it was built with or newer, so it's built
+    # on an older Debian than the newest Ubuntu
+    container: debian:12
+    steps:
+      - name: Install VLC and the build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends libvlc5 vlc-plugin-base binutils ca-certificates
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      - name: Build
+        run: linux/build.sh
+
+      - name: Try the build
+        run: dist/nightride-linux-x86_64 --test-stream chillsynth --no-sound
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightride-linux
+          path: dist/nightride-linux-x86_64
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'release'
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      # To attach the files to the release
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          # The build scripts check that pyproject.toml and radio.py agree, and the release must too
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+          if [ "${TAG#v}" != "$version" ]; then
+            echo "The release is $TAG, but pyproject.toml says version $version" >&2
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: nightride-*
+          merge-multiple: true
+          path: dist
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" dist/nightride-setup.exe dist/nightride-linux-x86_64 --clobber --repo "$GITHUB_REPOSITORY"

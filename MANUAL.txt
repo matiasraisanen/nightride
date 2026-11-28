@@ -30,7 +30,8 @@ Contents
 ----------------------
 
 Run "nightride" in a terminal. On Windows, start "Nightride player" from the
-Start menu, or double-click nightride.exe if you use the zip version.
+Start menu. The Linux download runs as ./nightride-linux-x86_64, or as
+nightride once renamed and put in ~/.local/bin.
 
   nightride --test-stream [STATION]
       Plays a station for a few seconds without the interface, and says

@@ -44,8 +44,24 @@ def find_manual():
     return None
 
 
-# The Windows build comes with its own copy of VLC, so VLC doesn't need to be installed.
-# None when running from source: then the installed VLC is used.
-VLC_DIR = os.path.join(BASE_DIR, "vlc")
-if not os.path.isfile(os.path.join(VLC_DIR, "libvlc.dll")):
-    VLC_DIR = None
+# The Windows and Linux builds come with their own copy of VLC, so VLC doesn't need to be
+# installed: next to nightride.exe on Windows, and packed inside the program on Linux. None when
+# running from source: then the installed VLC is used.
+VLC_LIB_NAME = "libvlc.dll" if sys.platform == "win32" else "libvlc.so.5"
+VLC_DIR = None
+if getattr(sys, "frozen", False):
+    # Only where the build puts it. On Linux not next to the program: that may be a folder like
+    # Downloads, where a planted vlc folder would be loaded.
+    _place = os.path.dirname(sys.executable) if sys.platform == "win32" else BASE_DIR
+    if os.path.isfile(os.path.join(_place, "vlc", VLC_LIB_NAME)):
+        VLC_DIR = os.path.join(_place, "vlc")
+
+if getattr(sys, "frozen", False) and sys.platform.startswith("linux"):
+    # The Linux build's starter points LD_LIBRARY_PATH to the libraries packed in it. This process
+    # has already read it, and the programs it starts (the browser, parec, xclip) must not use
+    # those libraries, so put back the user's own.
+    original = os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
+    if original is None:
+        os.environ.pop("LD_LIBRARY_PATH", None)
+    else:
+        os.environ["LD_LIBRARY_PATH"] = original

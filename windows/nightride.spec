@@ -1,4 +1,6 @@
-# PyInstaller recipe for the Windows build. Run through build.ps1, which first fetches VLC.
+# PyInstaller recipe for the Windows build. Run through build.ps1, which fetches VLC and puts it next
+# to nightride.exe afterwards. It isn't given to PyInstaller: PyInstaller would take its DLLs for
+# its own binaries, analyse them and filter them as below.
 import os
 
 from PyInstaller.utils.hooks import collect_submodules
@@ -8,18 +10,13 @@ ROOT = os.path.dirname(SPECPATH)
 a = Analysis(
     [os.path.join(ROOT, "radio.py")],
     pathex=[ROOT],
-    datas=[
-        (os.path.join(ROOT, "settings.ini"), "."),
-        # The VLC libraries and plugins, prepared by build.ps1. Copied as plain files: they are
-        # loaded by VLC itself, so PyInstaller shouldn't analyse them.
-        (os.path.join(ROOT, "build", "vlc"), "vlc"),
-    ],
+    datas=[(os.path.join(ROOT, "settings.ini"), ".")],
     # blessed picks its terminal description from jinxed at run time, by name
     hiddenimports=collect_submodules("jinxed"),
     excludes=["tkinter"],
 )
 # PyInstaller also finds a VLC installed on the build machine through python-vlc. Leave it out:
-# the program uses its own copy from build\vlc.
+# the program uses its own copy, which build.ps1 adds.
 a.binaries = [b for b in a.binaries if not os.path.basename(b[0]).lower().startswith("libvlc")]
 pyz = PYZ(a.pure)
 exe = EXE(

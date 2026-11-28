@@ -7,11 +7,12 @@ import threading
 import time
 import audio_streams
 from logger import Logger
-from paths import LOG_FILE, VLC_DIR
+from paths import LOG_FILE, VLC_DIR, VLC_LIB_NAME
 
 if VLC_DIR:
-    # Use the VLC that comes with the Windows build. This must be set up before python-vlc is imported.
-    os.environ["PYTHON_VLC_LIB_PATH"] = os.path.join(VLC_DIR, "libvlc.dll")
+    # Use the VLC that comes with the Windows or Linux build. This must be set up before python-vlc
+    # is imported.
+    os.environ["PYTHON_VLC_LIB_PATH"] = os.path.join(VLC_DIR, VLC_LIB_NAME)
     os.environ["PYTHON_VLC_MODULE_PATH"] = os.path.join(VLC_DIR, "plugins")
     os.environ["VLC_PLUGIN_PATH"] = os.path.join(VLC_DIR, "plugins")
     if sys.platform == "win32":

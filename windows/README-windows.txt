@@ -21,4 +21,4 @@ Log:      %APPDATA%\nightride\radio.log (the last day, at most about 1 MB)
 If something goes wrong, start it with "nightride --debug" to log every key press as well.
 
 Includes VLC (https://www.videolan.org/), licensed under the GNU LGPL / GPL.
-See _internal\vlc\VLC-COPYING.txt.
+See vlc\VLC-COPYING.txt.
