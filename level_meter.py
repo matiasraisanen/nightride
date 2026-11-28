@@ -84,15 +84,24 @@ class LevelMeter:
         return levels, peaks
 
     def run(self):
+        # The last problem logged, so one that repeats every second is logged once
+        last_problem = None
         while True:
             stream = self.find_stream() if self.enabled else None
             if stream is None:
                 time.sleep(0.5)
                 continue
             try:
-                self.record(*stream)
+                problem = self.record(*stream)
+                if problem and problem != last_problem:
+                    self.logger.log.warning(f"VU meter: {problem}")
             except Exception as e:
-                self.logger.log.error(f"VU meter recording failed: {e}")
+                problem = repr(e)
+                if problem != last_problem:
+                    self.logger.log.exception("VU meter recording failed")
+            last_problem = problem
+            if problem:
+                # Don't start parec again and again
                 time.sleep(1)
 
     def find_stream(self):
@@ -104,6 +113,8 @@ class LevelMeter:
             return None
 
     def record(self, index, gain_db):
+        # Shows the stream's levels until it goes away. Returns None, or what went wrong if parec
+        # stopped before any audio came.
         self.logger.log.debug(f"Recording audio stream {index} for the VU meter")
         process = subprocess.Popen(
             [
@@ -116,15 +127,21 @@ class LevelMeter:
                 "--raw",
             ],
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
         )
         checked = time.time()
+        got_audio = False
         try:
             while self.enabled:
                 data = process.stdout.read(CHUNK_BYTES)
                 if len(data) < CHUNK_BYTES:
-                    # The stream went away, e.g. when changing stations
-                    return
+                    if got_audio:
+                        # The stream went away, e.g. when changing stations
+                        return None
+                    process.wait(timeout=1)
+                    error = process.stderr.read().decode(errors="replace").strip()
+                    return f"parec stopped (exit code {process.returncode}): {error or 'no message'}"
+                got_audio = True
                 samples = array.array("f", data)
                 levels = [self.to_db(self.rms(channel)) for channel in (samples[0::2], samples[1::2])]
                 self.update(levels, gain_db)
@@ -134,11 +151,14 @@ class LevelMeter:
                     checked = time.time()
                     stream = self.find_stream()
                     if stream is None or stream[0] != index:
-                        return
+                        return None
                     gain_db = stream[1]
+            return None
         finally:
             process.kill()
             process.wait()
+            process.stdout.close()
+            process.stderr.close()
 
     ### Windows ###
 

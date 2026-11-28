@@ -25,6 +25,14 @@ $Dist = Join-Path $Root "dist"
 Set-Location $Root
 New-Item -ItemType Directory -Force $Build | Out-Null
 
+# The installer takes its version from pyproject.toml, and the About box and --version from
+# radio.py
+$Version = (Select-String -Path pyproject.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+$AppVersion = (Select-String -Path radio.py -Pattern '^VERSION = "(.+)"').Matches[0].Groups[1].Value
+if ($Version -ne $AppVersion) {
+    throw "pyproject.toml says version $Version, but VERSION in radio.py is $AppVersion"
+}
+
 ### VLC ###
 
 $VlcZip = Join-Path $Build "vlc-$VlcVersion-win64.zip"
@@ -98,7 +106,6 @@ if (-not $Iscc) {
     $Iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
 }
 if (Test-Path $Iscc) {
-    $Version = (Select-String -Path pyproject.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
     & $Iscc /Q "/DAppVersion=$Version" (Join-Path $PSScriptRoot "nightride.iss")
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
 } else {

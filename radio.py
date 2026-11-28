@@ -5,20 +5,38 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import traceback
 import urllib.parse
 import webbrowser
 
-import blessed
 
-import settings
-from logger import Logger
-from paths import LOG_FILE, MANUAL_URL, find_manual
-from screen import Screen, clip, text_width
+def pause_before_closing():
+    # The Windows build may have been started by double-clicking, and its window closes when it
+    # exits. Keep it open so an error can be read.
+    if getattr(sys, "frozen", False) and sys.stdin and sys.stdin.isatty():
+        input("Press Enter to close")
 
-from level_meter import CEILING_DB, FLOOR_DB, LevelMeter
-from nightride_api import NightRideAPI, jingle_title, song_kind
+
+try:
+    import blessed
+
+    import settings
+    from logger import Logger
+    from paths import LOG_FILE, MANUAL_URL, find_manual
+    from screen import Screen, clip, text_width
+
+    from level_meter import CEILING_DB, FLOOR_DB, LevelMeter
+    from nightride_api import NightRideAPI, jingle_title, song_kind
+except (Exception, SystemExit) as e:
+    # Before main() can catch anything: e.g. python-vlc exits when it can't load libvlc, and the
+    # user's folders may not be writable
+    if not isinstance(e, SystemExit):
+        traceback.print_exc()
+    print("\nThe player could not start.")
+    pause_before_closing()
+    raise
 
 # Colours by name. The first 16 are the VGA text mode palette. Terminals with true colour show these
 # exactly. On others, blessed picks the closest colour they have.
@@ -369,7 +387,8 @@ HELP = [
     ("V", "VU meter on/off"),
     ("C  D", "Clock, date on/off"),
     ("T  Shift-T", "Next, previous theme"),
-    ("F10", "Menus, or Alt + red letter"),
+    ("F10", "Menus"),
+    ("Alt-R O T H", "Radio, Options, Theme, Help"),
     ("F1", "This help"),
     ("Esc", "Exit, asks first"),
     ("Alt-X  F12", "Exit right away"),
@@ -493,7 +512,8 @@ def visible_len(text):
     return len(text.replace("~", ""))
 
 
-# Semantic versioning (semver.org). Keep in step with the version in pyproject.toml.
+# Semantic versioning (semver.org). Keep in step with the version in pyproject.toml: the Windows
+# build checks that they match.
 VERSION = "2.0.0"
 
 MAX_VOLUME = 99
@@ -692,9 +712,14 @@ class RadioInterface:
         )
         # The log is kept across restarts, so mark where each run starts and ends
         self.logger.log.info("===== Player started =====")
+        # An error that ends a thread goes to the log, not over the screen
+        threading.excepthook = self.log_thread_error
 
         ### Read config ###
         self.config = settings.load()
+        # Set after a save fails, so saves in the background don't repeat the error. An unreadable
+        # file is reported at start instead.
+        self.save_failed = bool(settings.load_problem)
 
         self.api = NightRideAPI(loglevel=loglevel, logfile=logfile)
         self.stations = self.api.stations
@@ -865,8 +890,11 @@ class RadioInterface:
             more = " and more" if len(bad) > 2 else ""
             plural = "s" if len(bad) > 1 else ""
             self.notify(f"Bad format{plural} {names}{more} in settings.ini, see the log", STATUS_MESSAGE_SECONDS * 4, kind="error")
+        if settings.load_problem:
+            self.notify("Could not read settings.ini, changes won't be saved. See the log", STATUS_MESSAGE_SECONDS * 4, kind="error")
         self.set_station(self.station)
         self.set_mouse(self.MOUSE)
+        self.draw_error = None
         try:
             while self.running:
                 self.read_keys()
@@ -874,7 +902,13 @@ class RadioInterface:
                 self.check_new_song()
                 self.save_last_volume()
                 self.update_title()
-                self.draw()
+                try:
+                    self.draw()
+                except Exception as e:
+                    # A drawing bug shouldn't stop the music either. Logged once, not every frame.
+                    if repr(e) != self.draw_error:
+                        self.draw_error = repr(e)
+                        self.logger.log.exception("Error drawing the screen")
         finally:
             self.set_mouse(False)
 
@@ -1152,8 +1186,7 @@ class RadioInterface:
             self.config.set("SETTINGS", "notifications", format_notifications(self.settings_notify))
             self.config.set("SETTINGS", "sync_song_info", f"{self.settings_sync}")
             self.SYNC = self.settings_sync
-            self.save_config()
-            self.notify("Settings saved")
+            self.save_config(done="Settings saved")
             self.mode = "main"
         elif key in ENTER_KEYS + ("KEY_ESCAPE",):
             self.mode = "main"
@@ -1547,17 +1580,20 @@ class RadioInterface:
     def quit(self):
         self.running = False
 
+    def log_thread_error(self, args):
+        if args.exc_type is not SystemExit:
+            self.logger.log.error(
+                f"Thread {args.thread.name if args.thread else '?'} stopped on an error",
+                exc_info=(args.exc_type, args.exc_value, args.exc_traceback),
+            )
+
     def set_station(self, station):
         self.logger.log.debug(f"Set station => {station}")
-        try:
-            self.station = station
-            self.api.audioPlayer.play(station)
-            if self.config["SETTINGS"]["last_station"] != station:
-                self.config.set("SETTINGS", "last_station", station)
-                self.save_config()
-        except Exception as e:
-            self.logger.log.error(f"Failed to set station to {station}")
-            self.logger.log.error(e)
+        self.station = station
+        self.api.audioPlayer.play(station)
+        if self.config["SETTINGS"]["last_station"] != station:
+            self.config.set("SETTINGS", "last_station", station)
+            self.save_config()
 
     def step_station(self, step):
         index = self.stations.index(self.station) + step
@@ -1604,28 +1640,24 @@ class RadioInterface:
         self.VU_METER = not self.VU_METER
         self.level_meter.enabled = self.VU_METER
         self.config.set("SETTINGS", "vu_meter", f"{self.VU_METER}")
-        self.save_config()
-        self.notify(f"VU meter {'on' if self.VU_METER else 'off'}")
+        self.save_config(done=f"VU meter {'on' if self.VU_METER else 'off'}")
 
     def set_theme(self, name):
         self.theme = self.saved_theme = name
         self.init_styles()
         self.config.set("SETTINGS", "theme", name)
-        self.save_config()
-        self.notify(f"Theme: {name}")
+        self.save_config(done=f"Theme: {name}")
 
     def toggle_clock(self):
         self.CLOCK = not self.CLOCK
         self.config.set("SETTINGS", "clock", f"{self.CLOCK}")
-        self.save_config()
-        self.notify(f"Clock {'on' if self.CLOCK else 'off'}")
+        self.save_config(done=f"Clock {'on' if self.CLOCK else 'off'}")
 
     def toggle_mouse(self):
         self.MOUSE = not self.MOUSE
         self.set_mouse(self.MOUSE)
         self.config.set("SETTINGS", "mouse", f"{self.MOUSE}")
-        self.save_config()
-        self.notify(f"Mouse {'on' if self.MOUSE else 'off'}")
+        self.save_config(done=f"Mouse {'on' if self.MOUSE else 'off'}")
 
     def set_volume(self, volume):
         # A volume picked with the mouse
@@ -1652,8 +1684,7 @@ class RadioInterface:
     def toggle_date(self):
         self.DATE = not self.DATE
         self.config.set("SETTINGS", "date", f"{self.DATE}")
-        self.save_config()
-        self.notify(f"Date {'on' if self.DATE else 'off'}")
+        self.save_config(done=f"Date {'on' if self.DATE else 'off'}")
 
     def step_theme(self, step):
         names = list(THEMES)
@@ -1696,11 +1727,23 @@ class RadioInterface:
             self.notify(mark + song_line(info), SONG_MESSAGE_SECONDS, kind="song")
         self.seen_song = song
 
-    def save_config(self):
+    def save_config(self, done=None):
+        # Saves settings.ini. done is the message saying what changed, shown if the save works.
+        # A failed save says so instead: once for saves in the background, every time for the user's own.
         try:
             settings.save(self.config)
         except OSError as e:
-            self.logger.log.error(f"Could not save settings: {e}")
+            if done:
+                self.notify(f"{done}, but settings could not be saved, see the log", kind="error")
+            elif not self.save_failed:
+                self.notify("Could not save settings, see the log", STATUS_MESSAGE_SECONDS * 2, kind="error")
+            if not self.save_failed or done:
+                self.logger.log.error(f"Could not save settings: {e}")
+            self.save_failed = True
+            return False
+        if done:
+            self.notify(done)
+        return True
 
     def marquee(self, name, text, width):
         # Returns the part of text to show in width characters. Text that doesn't fit scrolls:
@@ -2325,12 +2368,14 @@ class RadioInterface:
             rows.append(("Dropouts", "-", "dialog"))
         rows.append(("Reconnects", str(player.reconnects) if player.reconnects else "None", "dialog_value"))
 
+        # Read once: the worker thread may change it at any moment
+        lag = player.lag
         if player.lag_problem:
             rows.append(("Behind live", "Can't tell, see the log", "warning"))
-        elif player.lag is None:
+        elif lag is None:
             rows.append(("Behind live", "Measuring...", "dialog"))
         else:
-            rows.append(("Behind live", f"{player.lag:.1f} s", "dialog_value"))
+            rows.append(("Behind live", f"{lag:.1f} s", "dialog_value"))
 
         # The connection to nightride.fm's song info, which says what each station plays
         if self.api.connected:
@@ -2430,10 +2475,7 @@ def main():
     except Exception:
         traceback.print_exc()
         print(f"\nThe player crashed. The log is in {LOG_FILE}")
-        if getattr(sys, "frozen", False) and sys.stdin and sys.stdin.isatty():
-            # The Windows build may have been started by double-clicking, and its window closes when
-            # it exits. Keep it open so the error can be read.
-            input("Press Enter to close")
+        pause_before_closing()
         sys.exit(1)
 
 

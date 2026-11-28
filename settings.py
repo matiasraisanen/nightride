@@ -70,10 +70,12 @@ OLD_DEFAULT_STATIONS = [
 ]
 
 _logger = None
+# Set by load() when settings.ini couldn't be read: what went wrong. save() refuses then.
+load_problem = None
 
 
 def log():
-    # Created on first use, after the main module has cleared the old log file
+    # Created on first use
     global _logger
     if _logger is None:
         _logger = Logger(module_name=__name__, log_file=LOG_FILE, filehandler=True).log
@@ -88,12 +90,31 @@ def load():
             shutil.copyfile(DEFAULT_SETTINGS_FILE, SETTINGS_FILE)
         except OSError as e:
             log().warning(f"Could not copy {DEFAULT_SETTINGS_FILE} to {SETTINGS_FILE}: {e}")
-    config = configparser.ConfigParser(interpolation=None)
+    global load_problem
+    load_problem = None
+    # Not strict: a key written twice takes the last value, instead of making the file unreadable
+    config = configparser.ConfigParser(interpolation=None, strict=False)
     try:
-        config.read(SETTINGS_FILE)
-    except configparser.Error as e:
-        log().warning(f"Could not read {SETTINGS_FILE}, using default settings: {e}")
-        config = configparser.ConfigParser(interpolation=None)
+        try:
+            # utf-8-sig also reads a file that Notepad saved with a byte order mark
+            config.read(SETTINGS_FILE, encoding="utf-8-sig")
+        except UnicodeDecodeError:
+            # Versions before 2.0 wrote the file in the system's encoding, cp1252 on Windows. The
+            # next save writes it as UTF-8.
+            log().info(f"{SETTINGS_FILE} is not UTF-8, reading it in the system's encoding")
+            config = configparser.ConfigParser(interpolation=None, strict=False)
+            config.read(SETTINGS_FILE)
+    except (configparser.Error, UnicodeDecodeError) as e:
+        # Keep what could be read: a parsing error is raised only after the rest of the file was
+        # read. The defaults fill in the rest. Saving is turned off, so the file isn't overwritten
+        # with defaults before the user has a chance to fix it.
+        load_problem = f"Could not read {SETTINGS_FILE}, so settings won't be saved until it is fixed"
+        log().error(f"{load_problem}: {e}")
+        try:
+            shutil.copyfile(SETTINGS_FILE, SETTINGS_FILE + ".bad")
+            log().info(f"Copied the unreadable file to {SETTINGS_FILE}.bad")
+        except OSError as copy_error:
+            log().warning(f"Could not copy {SETTINGS_FILE} to {SETTINGS_FILE}.bad: {copy_error}")
 
     if config.has_section("STATIONS") and [v for _, v in config.items("STATIONS")] == OLD_DEFAULT_STATIONS:
         log().info("Updating the station list to the one nightride.fm has now")
@@ -156,9 +177,12 @@ def load():
 
 
 def save(config):
-    # Write a new file and swap it in, so a crash halfway through can't leave settings.ini broken
+    # Write a new file and swap it in, so a crash halfway through can't leave settings.ini broken.
+    # Raises OSError if it can't be saved, including when the file couldn't be read at start.
+    if load_problem:
+        raise OSError(load_problem)
     temp_file = SETTINGS_FILE + ".tmp"
-    with open(temp_file, "w") as configfile:
+    with open(temp_file, "w", encoding="utf-8") as configfile:
         config.write(configfile)
     os.replace(temp_file, SETTINGS_FILE)
 

@@ -81,18 +81,22 @@ class AudioPlayer:
         self.started = threading.Event()
         self.commands = queue.Queue()
         self.stopped = threading.Event()
+        # The last error from the worker thread's checks, so a repeating one is logged once
+        self.check_error = None
+        self.logger = Logger(
+            module_name=__name__,
+            log_file=logfile,
+            log_level=loglevel,
+            streamhandler=False,
+            filehandler=True,
+        )
         try:
-            self.logger = Logger(
-                module_name=__name__,
-                log_file=logfile,
-                log_level=loglevel,
-                streamhandler=False,
-                filehandler=True,
-            )
-
             # The sound server remembers a volume for each media role, and gives it to new streams.
             # VLC's default role is shared with every video player, so ours is music.
             self.instance = Instance("--input-repeat=-1", "-q", "--role=music", *vlc_args)
+            if self.instance is None:
+                # python-vlc gives None instead of raising
+                raise RuntimeError("VLC could not start. Its plugins may be missing or broken.")
             self.player = self.instance.media_player_new()
             self.base_url = base_url
             self.url = ""
@@ -107,8 +111,10 @@ class AudioPlayer:
             worker = threading.Thread(target=self.run)
             worker.daemon = True
             worker.start()
-        except Exception as e:
-            self.logger.log.error(e)
+        except Exception:
+            # Without VLC there is nothing to play, so the player can't go on
+            self.logger.log.exception("Could not set up VLC")
+            raise
 
     # VLC calls these from its own threads. Don't call back into VLC from here.
 
@@ -151,7 +157,9 @@ class AudioPlayer:
 
     @property
     def stuck(self):
-        return self.busy_since is not None and time.time() - self.busy_since > STUCK_SECONDS
+        # Read once: the worker thread may set it to None at any moment
+        busy_since = self.busy_since
+        return busy_since is not None and time.time() - busy_since > STUCK_SECONDS
 
     ### Worker thread ###
 
@@ -160,11 +168,18 @@ class AudioPlayer:
             try:
                 commands = [self.commands.get(timeout=0.5)]
             except queue.Empty:
-                self.check_reconnect()
-                if time.time() - self.output_checked > 1:
-                    self.output_checked = time.time()
-                    self.check_output()
-                self.check_lag()
+                try:
+                    self.check_reconnect()
+                    if time.time() - self.output_checked > 1:
+                        self.output_checked = time.time()
+                        self.check_output()
+                    self.check_lag()
+                    self.check_error = None
+                except Exception as e:
+                    # The thread must keep going, or nothing can be played any more
+                    if repr(e) != self.check_error:
+                        self.check_error = repr(e)
+                        self.logger.log.exception("Error checking the stream")
                 continue
 
             # Commands may have queued up while VLC was busy. Only the newest station change
@@ -187,8 +202,11 @@ class AudioPlayer:
                         self._stop()
                     else:
                         self._set_volume(arg)
-                except Exception as e:
-                    self.logger.log.error(e)
+                except Exception:
+                    self.logger.log.exception(f"VLC could not {command} {arg!r}")
+                    if command == "play":
+                        # Shows a stream error, instead of a station that seems to play
+                        self.error = True
                 finally:
                     elapsed = time.time() - self.busy_since
                     self.busy_since = None

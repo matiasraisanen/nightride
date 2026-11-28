@@ -61,7 +61,7 @@ station has played, the volume, and the VU meter.
   V                     VU meter on or off
   C, D                  Clock, date on or off
   T, Shift-T            Next, previous theme
-  F10                   Menus, or Alt and the red letter of a menu
+  F10                   Menus, or Alt and the underlined letter of a menu
   F1                    All the keys
   Esc                   Exit, after asking
   Alt-X, F12            Exit right away
@@ -73,7 +73,7 @@ closes.
 3. MENUS
 --------
 
-Press F10, or Alt and the red letter of a menu, like Alt-R for Radio.
+Press F10, or Alt and the underlined letter of a menu, like Alt-R for Radio.
 
   Radio     Stations, Recently played, Find this song, Mute, Exit
   Options   VU meter, Clock, Date, Mouse, and Settings

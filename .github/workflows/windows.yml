@@ -44,6 +44,14 @@ jobs:
         shell: pwsh
         run: windows\build.ps1
 
+      # Plays a station for a few seconds without sound, so a build missing part of VLC fails here.
+      # Needs stream.nightride.fm to be up.
+      - name: Try the build
+        shell: pwsh
+        run: |
+          dist\nightride\nightride.exe --test-stream chillsynth --no-sound
+          if ($LASTEXITCODE -ne 0) { throw "The built player could not play a stream" }
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nightride-windows
