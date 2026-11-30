@@ -272,7 +272,11 @@ A key does nothing
 
 NO AUDIO OUTPUT
   VLC is playing but can't reach the sound system, for example when PipeWire
-  is stuck. This warning only works on Linux for now.
+  is stuck. The player starts itself again to reach it, after 2, 5 and 10
+  seconds and then every 30 seconds, so it comes back by itself once the sound
+  system works again, for example after restarting it with
+    systemctl --user restart pipewire pipewire-pulse wireplumber
+  This warning only works on Linux for now.
 
 The VU meter says it needs something
   On Linux, it needs parec and pactl, which come with PulseAudio and PipeWire

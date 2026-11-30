@@ -62,6 +62,14 @@ class AudioPlayer:
         self.output_checked = 0
         # Set when the stream plays but its sound doesn't reach the sound server
         self.no_output = False
+        # Whether the sound server has had our stream at some point. Until it has, a missing stream
+        # may be one we just can't see, so the player is restarted only if VLC is losing audio too.
+        self.output_seen = False
+        # Restarting the player to reach the sound server again: how many times so far, and when next
+        self.output_attempts = 0
+        self.output_retry_at = None
+        # VLC's count of lost audio at the last output check, or None
+        self.lost_before = None
         # When the current VLC call started, or None when idle
         self.busy_since = None
         self.playing_since = None
@@ -98,16 +106,9 @@ class AudioPlayer:
             if self.instance is None:
                 # python-vlc gives None instead of raising
                 raise RuntimeError("VLC could not start. Its plugins may be missing or broken.")
-            self.player = self.instance.media_player_new()
+            self.new_player()
             self.base_url = base_url
             self.url = ""
-
-            # VLC does not raise exceptions on stream errors, so listen for its events instead.
-            # A live stream that drops just "ends", without an error.
-            events = self.player.event_manager()
-            events.event_attach(EventType.MediaPlayerEncounteredError, self.on_dropped)
-            events.event_attach(EventType.MediaPlayerEndReached, self.on_dropped)
-            events.event_attach(EventType.MediaPlayerPlaying, self.on_playing)
 
             worker = threading.Thread(target=self.run)
             worker.daemon = True
@@ -116,6 +117,15 @@ class AudioPlayer:
             # Without VLC there is nothing to play, so the player can't go on
             self.logger.log.exception("Could not set up VLC")
             raise
+
+    def new_player(self):
+        self.player = self.instance.media_player_new()
+        # VLC does not raise exceptions on stream errors, so listen for its events instead.
+        # A live stream that drops just "ends", without an error.
+        events = self.player.event_manager()
+        events.event_attach(EventType.MediaPlayerEncounteredError, self.on_dropped)
+        events.event_attach(EventType.MediaPlayerEndReached, self.on_dropped)
+        events.event_attach(EventType.MediaPlayerPlaying, self.on_playing)
 
     # VLC calls these from its own threads. Don't call back into VLC from here.
 
@@ -221,11 +231,14 @@ class AudioPlayer:
         self.retry_at = None
         self.reconnecting = False
         self.error = False
+        self.no_output = False
+        self.output_attempts = 0
         self._start(station)
 
     def _start(self, station):
         self.dropped = False
-        self.no_output = False
+        self.output_retry_at = None
+        self.lost_before = None
         self.lag_measured = False
         self.stats = None
         self.url = f"{self.base_url}/{station}.mp3"
@@ -241,6 +254,8 @@ class AudioPlayer:
         self.player.stop()
         self.playing_since = None
         self.no_output = False
+        self.output_attempts = 0
+        self.output_retry_at = None
         self.stopped.set()
 
     def _set_volume(self, volume):
@@ -336,12 +351,59 @@ class AudioPlayer:
         except (OSError, subprocess.SubprocessError, ValueError):
             # Can't tell
             return
-        if found == self.no_output:
-            self.no_output = not found
+        stats = MediaStats()
+        self.media.get_stats(stats)
+        losing = self.lost_before is not None and stats.lost_abuffers > self.lost_before
+        self.lost_before = stats.lost_abuffers
+
+        if found:
+            self.output_seen = True
+            self.output_attempts = 0
+            self.output_retry_at = None
             if self.no_output:
-                self.logger.log.error("No audio output. Is the sound server (PipeWire or PulseAudio) stuck?")
-            else:
+                self.no_output = False
                 self.logger.log.info("Audio output is back")
+            return
+        if not self.no_output:
+            self.no_output = True
+            self.logger.log.error("No audio output. Is the sound server (PipeWire or PulseAudio) stuck?")
+
+        # Restart the player to reach the sound server again, once the output is surely gone: the
+        # sound server had our stream before, or VLC is throwing audio away. Once restarting has
+        # begun, it goes on until the output is back, with longer and longer waits.
+        if self.output_retry_at is None:
+            if self.output_attempts or self.output_seen or losing:
+                delay = RETRY_DELAYS[min(self.output_attempts, len(RETRY_DELAYS) - 1)]
+                self.output_retry_at = time.time() + delay
+        elif time.time() >= self.output_retry_at:
+            self.output_attempts += 1
+            self.logger.log.warning(
+                f"Restarting the player to reach the sound server again (try {self.output_attempts})"
+            )
+            self.busy_since = time.time()
+            try:
+                self.restart_player()
+            finally:
+                elapsed = time.time() - self.busy_since
+                self.busy_since = None
+            if elapsed > STUCK_SECONDS:
+                self.logger.log.warning(f"VLC took {elapsed:.0f} seconds to restart")
+
+    def restart_player(self):
+        # VLC connects to the sound server when a player is made, and doesn't connect again if the
+        # server restarts or the connection hangs. A new player makes a new connection.
+        old = self.player
+        events = old.event_manager()
+        for event in (
+            EventType.MediaPlayerEncounteredError,
+            EventType.MediaPlayerEndReached,
+            EventType.MediaPlayerPlaying,
+        ):
+            events.event_detach(event)
+        old.stop()
+        old.release()
+        self.new_player()
+        self._start(self.station)
 
 
 if __name__ == "__main__":
