@@ -84,10 +84,27 @@ Press F10, or Alt and the underlined letter of a menu, like Alt-R for Radio.
 
 Check for updates asks GitHub whether a newer version of the player is out.
 If there is one, Open page shows its page, where the Windows and Linux
-downloads are. If you installed the player with uv, update it with
-"uv tool upgrade nightride" instead. The player also checks at startup, and
-then says something only if there is a newer version. Settings > Check for
-updates turns that off.
+downloads are. The player also checks at startup, and then says something
+only if there is a newer version. Settings > Check for updates turns that
+off.
+
+The stand-alone Linux program and the installed Windows player can update
+themselves: the dialog then also has an Update button. Nothing is downloaded
+or installed unless you choose it. Close leaves the player as it is.
+
+  Linux     Update downloads the new program, checks it, and puts it in
+            place of the one you run. The music keeps playing. Restart
+            starts the new version now. Later keeps the old one running
+            until you next start the player.
+  Windows   Update downloads the installer and checks it. Install then
+            closes the player, installs the new version and starts it.
+            Later leaves the old version installed.
+
+Esc or Cancel stops a download. The download is checked against the checksum
+GitHub lists for it. The Linux program must be in a folder you can write to.
+
+If you installed the player with uv, update it with
+"uv tool upgrade nightride" instead.
 
 Themes: the highlighted theme shows right away. Enter keeps it, and Esc goes
 back to the one you had.

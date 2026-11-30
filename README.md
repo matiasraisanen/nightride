@@ -28,6 +28,8 @@ Windows may say *Windows protected your PC*, because the installer isn't signed 
 
 Python and VLC are included, so nothing else needs to be installed. It looks best in [Windows Terminal](https://aka.ms/terminal), the default terminal on Windows 11.
 
+To update, choose *Help* → *Check for updates* → *Update* in the player. It downloads the new installer and asks before running it.
+
 ### Linux
 
 1. Download `nightride-linux-x86_64` from the [latest release](https://github.com/matiasraisanen/nightride/releases/latest).
@@ -41,6 +43,8 @@ Python and VLC are included, so nothing else needs to be installed. It looks bes
        nightride
 
 Python and VLC are included, so nothing else needs to be installed. It runs on 64-bit PCs with glibc 2.36 or newer: Debian 12, Ubuntu 22.10, Fedora 37 and later. On older ones, such as Ubuntu 22.04, install it with uv instead. The VU meter needs `parec` and `pactl`, which come with PulseAudio and PipeWire on most desktops.
+
+To update, choose *Help* → *Check for updates* → *Update* in the player. It downloads the new program and puts it in place of the old one, so keep it in a folder you can write to, like `~/.local/bin`.
 
 #### With uv
 
