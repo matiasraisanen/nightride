@@ -172,7 +172,7 @@ def download(item, file, current_version, progress, cancelled):
         http.clear()
     if done != item["size"] or checksum.hexdigest() != item["sha256"]:
         # The cause is for the log
-        raise UpdateError("The download is damaged") from ValueError(
+        raise UpdateError("Download corrupted. Try again.") from ValueError(
             f"got {done} bytes with SHA-256 {checksum.hexdigest()}, "
             f"expected {item['size']} bytes with SHA-256 {item['sha256']}"
         )
@@ -296,14 +296,15 @@ def download_installer(item, current_version, progress, cancelled):
     return path
 
 
-def run_installer(path):
+def run_installer(path, relaunch=True):
     # Starts the Windows installer on its own. It shows its progress and skips the wizard's
     # questions, installs where the player is installed now, and starts the player again. It can
     # still show an error, or Windows' administrator prompt if the player is installed for all
-    # users. Call it last: it can't replace the files of a player that is still running.
+    # users. Without relaunch, the player stays closed. Call it last: it can't replace the files
+    # of a player that is still running.
     subprocess.Popen(
         # The installer must not also start the player again by itself, if it finds it still closing
-        [path, "/SILENT", "/NORESTART", "/NORESTARTAPPLICATIONS", "/RELAUNCH=1"],
+        [path, "/SILENT", "/NORESTART", "/NORESTARTAPPLICATIONS"] + (["/RELAUNCH=1"] if relaunch else []),
         # So the player it starts is a new program, not a part of this one
         env=own_environment(),
         stdin=subprocess.DEVNULL,

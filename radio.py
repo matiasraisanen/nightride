@@ -570,7 +570,7 @@ def update_instructions():
     # How to update a copy of the player that can't update itself, for the Check for updates dialog
     if getattr(sys, "frozen", False):
         name = "nightride-setup.exe" if sys.platform == "win32" else "nightride-linux-x86_64"
-        return ["Open page to download", name]
+        return ["Open browser to download", name]
     return ["With uv, run:", "uv tool upgrade nightride"]
 
 
@@ -1288,15 +1288,15 @@ class RadioInterface:
         check = self.update_check
         state = check["state"]
         if state == "newer":
-            buttons = [(" Open page  ", self.open_release_page, False), ("   Close    ", self.close_update_dialog, True)]
+            buttons = [(" Open browser ", self.open_release_page, False), ("    Close     ", self.close_update_dialog, True)]
             if check.get("download"):
-                buttons.insert(0, ("   Update   ", self.start_update, False))
+                buttons.insert(0, ("    Update    ", self.start_update, False))
             return buttons
         if state == "downloading":
-            return [("   Cancel   ", self.close_update_dialog, True)]
+            return [("    Cancel    ", self.close_update_dialog, True)]
         if state == "ready":
-            label = "  Install   " if check["kind"] == "windows" else "  Restart   "
-            return [(label, self.finish_update, False), ("   Later    ", self.update_later, True)]
+            label = " Install now  " if check["kind"] == "windows" else "   Restart    "
+            return [(label, self.finish_update, False), ("    Later     ", self.update_later, True)]
         return [("   OK   ", self.close_update_dialog, False)]
 
     def update_dialog_key(self, key):
@@ -1474,13 +1474,21 @@ class RadioInterface:
         self.mode = "main"
 
     def update_later(self):
-        # Later, after the download. On Linux the new program replaces this one when the player
-        # closes. On Windows nothing more happens: the installer is removed at the next start.
+        # Later, after the download: the update happens when the player closes, so the next start
+        # is the new version. On Linux the new program replaces this one. On Windows the installer
+        # runs, without starting the player again.
         check = self.update_check
-        if check["kind"] == "linux":
-            new, version = check["new"], check["version"]
+        version = check["version"]
+        if check["kind"] == "windows":
+            installer = check["installer"]
+            self.after_exit = (
+                f"start the installer of version {version}",
+                lambda: updates.run_installer(installer, relaunch=False),
+            )
+        else:
+            new = check["new"]
             self.after_exit = (f"put version {version} in place", lambda: updates.replace_program(new))
-            self.notify(f"v{version} installs on exit")
+        self.notify(f"v{version} installs on exit")
         self.mode = "main"
 
     def start_update(self):
@@ -1546,7 +1554,7 @@ class RadioInterface:
         self.update_changed_at = time.time()
 
     def finish_update(self):
-        # Restart (Linux) or Install (Windows): closes the player, and the rest happens after it
+        # Restart (Linux) or Install now (Windows): closes the player, and the rest happens after it
         # has shut down, in run_after_exit()
         check = self.update_check
         version = check["version"]
@@ -2542,7 +2550,11 @@ class RadioInterface:
         elif state == "current":
             lines = [("Up to date!", "dialog"), (f"v{VERSION}", "dialog_value")]
         else:
-            lines = [("New update available!", "dialog_value"), (f"v{VERSION} -> v{check['version']}", "dialog")]
+            # The new version stands out. A line can be several (text, style) parts.
+            lines = [
+                ("New update available!", "dialog_value"),
+                [(f"v{VERSION} -> ", "dialog"), (f"v{check['version']}", "dialog_value")],
+            ]
             if not check.get("download"):
                 # No Update button, so say how
                 lines += [None] + [(line, "dialog") for line in update_instructions()]
@@ -2558,28 +2570,32 @@ class RadioInterface:
             lines = [
                 (f"v{check['version']} downloaded!", "dialog_value"),
                 None,
-                ("Install: close, update, reopen.", "dialog"),
-                (f"Later: stay on v{VERSION}.", "dialog"),
+                ("Install now: close, update, restart.", "dialog"),
+                ("Later: install on next start.", "dialog"),
             ]
         elif state == "ready":
             lines = [
                 (f"v{check['version']} downloaded!", "dialog_value"),
                 None,
                 ("Restart: use it now.", "dialog"),
-                ("Later: update on exit.", "dialog"),
+                ("Later: install on next start.", "dialog"),
             ]
+        # Every line as a list of parts
+        lines = [[line] if isinstance(line, tuple) else line for line in lines]
+        widths = [sum(len(text) for text, _ in line) if line else 0 for line in lines]
         buttons = self.update_buttons()
         # Three columns between buttons, and one more for each button's shadow
         buttons_width = sum(len(label) + 4 for label, _, _ in buttons) - 4
-        w = max(44, max(len(line[0]) for line in lines if line) + 6, buttons_width + 6)
+        w = max(44, max(widths) + 6, buttons_width + 6)
         h = len(lines) + 7
         top = 1 + (self.rows - 2 - (h + 1)) // 2
         left = (self.cols - (w + 2)) // 2
         self.window(top, left, h, w, "dialog", "dialog_border", "Check for updates")
         for row, line in enumerate(lines):
-            if line:
-                text, style = line
-                self.put(top + 2 + row, left + (w - len(text)) // 2, text, style)
+            x = left + (w - widths[row]) // 2
+            for text, style in line or []:
+                self.put(top + 2 + row, x, text, style)
+                x += len(text)
 
         buttons_y = top + h - 3
         x = left + (w - buttons_width) // 2

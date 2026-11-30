@@ -83,7 +83,7 @@ Press F10, or Alt and the underlined letter of a menu, like Alt-R for Radio.
             for updates, About
 
 Check for updates asks GitHub whether a newer version of the player is out.
-If there is one, Open page shows its page, where the Windows and Linux
+If there is one, Open browser shows its page, where the Windows and Linux
 downloads are. The player also checks at startup, and then says something
 only if there is a newer version. Settings > Check for updates turns that
 off.
@@ -96,10 +96,10 @@ or installed unless you choose it. Close leaves the player as it is.
             keeps playing. Restart puts it in place of the old one and
             starts it. Later puts it in place when you close the player,
             so the new version starts the next time.
-  Windows   Update downloads the installer and checks it. Install then
+  Windows   Update downloads the installer and checks it. Install now
             closes the player, installs the new version and starts it.
-            Later leaves the old version installed. Update downloads the
-            installer again.
+            Later runs the installer when you close the player, so the new
+            version starts the next time.
 
 Esc or Cancel stops a download. The download is checked against the checksum
 GitHub lists for it. The Linux program must be in a folder you can write to.
