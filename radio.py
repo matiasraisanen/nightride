@@ -566,13 +566,8 @@ def describe_notifications(kinds):
 UPDATE_KEY_PAUSE_SECONDS = 0.5
 
 
-def update_instructions(download):
-    # How to update this copy of the player, for the Check for updates dialog. download is the
-    # release's file for this copy, or None if the player can't install it itself.
-    if download and sys.platform == "win32":
-        return ["Press Update to download it.", "Installing asks first."]
-    if download:
-        return ["Press Update to download it."]
+def update_instructions():
+    # How to update a copy of the player that can't update itself, for the Check for updates dialog
     if getattr(sys, "frozen", False):
         name = "nightride-setup.exe" if sys.platform == "win32" else "nightride-linux-x86_64"
         return ["Open page to download", name]
@@ -2547,8 +2542,10 @@ class RadioInterface:
         elif state == "current":
             lines = [("Up to date!", "dialog"), (f"v{VERSION}", "dialog_value")]
         else:
-            lines = [("New update available!", "dialog_value"), (f"v{VERSION} -> v{check['version']}", "dialog"), None]
-            lines += [(line, "dialog") for line in update_instructions(check.get("download"))]
+            lines = [("New update available!", "dialog_value"), (f"v{VERSION} -> v{check['version']}", "dialog")]
+            if not check.get("download"):
+                # No Update button, so say how
+                lines += [None] + [(line, "dialog") for line in update_instructions()]
         if state == "downloading":
             part = min(1.0, check["done"] / check["size"])
             filled = int(part * 30)
