@@ -79,7 +79,15 @@ Press F10, or Alt and the underlined letter of a menu, like Alt-R for Radio.
   Radio     Stations, Recently played, Find this song, Mute, Exit
   Options   VU meter, Clock, Date, Mouse, and Settings
   Theme     The colour themes
-  Help      Keys, User manual, Stream info, the Nightride.fm website, About
+  Help      Keys, User manual, Stream info, the Nightride.fm website, Check
+            for updates, About
+
+Check for updates asks GitHub whether a newer version of the player is out.
+If there is one, Open page shows its page, where the Windows and Linux
+downloads are. If you installed the player with uv, update it with
+"uv tool upgrade nightride" instead. The player also checks at startup, and
+then says something only if there is a newer version. Settings > Check for
+updates turns that off.
 
 Themes: the highlighted theme shows right away. Enter keeps it, and Esc goes
 back to the one you had.
@@ -246,6 +254,8 @@ edited by hand while the player is closed:
                         "errors", separated by commas.
   sync_song_info        True to show each song when it starts in the audio,
                         False when the song info says.
+  check_updates         True to ask GitHub at startup whether a newer version
+                        is out.
   theme                 One of the theme names.
   vu_meter, clock,      True or False.
   date, mouse

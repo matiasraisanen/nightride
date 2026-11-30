@@ -27,6 +27,7 @@ try:
     from paths import LOG_FILE, MANUAL_URL, find_manual
     from screen import Screen, clip, text_width
 
+    import updates
     from level_meter import CEILING_DB, FLOOR_DB, LevelMeter
     from nightride_api import NightRideAPI, jingle_title, song_kind
 except (Exception, SystemExit) as e:
@@ -361,6 +362,7 @@ STATUS_HINTS = {
     "history": [("↑↓", "Song"), ("←→", "Button"), ("Enter", "Select"), ("Esc", "Close")],
     "search": [("←→↑↓", "Move"), ("B S Y G", "Open site"), ("Enter", "Open"), ("Esc", "Cancel")],
     "about": [("Enter", "Close")],
+    "update": [("←→", "Button"), ("Enter", "Select"), ("Esc", "Close")],
     "stream_info": [("↑↓", "Scroll"), ("Enter", "Close")],
     "help": [("↑↓", "Scroll"), ("Enter", "Close")],
     "exit": [("←→", "Move"), ("Enter", "Select"), ("Y", "Yes"), ("N", "No"), ("Esc", "Cancel")],
@@ -432,9 +434,8 @@ REPOSITORY = "github.com/matiasraisanen/nightride"
 
 # Focusable items in the settings dialog, top to bottom
 (
-    SETTINGS_START, SETTINGS_VOLUME, SETTINGS_CLOCK, SETTINGS_DATE, SETTINGS_SYNC, SETTINGS_NOTIFY,
-    SETTINGS_OK, SETTINGS_CANCEL,
-) = range(8)
+    SETTINGS_CLOCK, SETTINGS_DATE, SETTINGS_SYNC, SETTINGS_UPDATES, SETTINGS_NOTIFY, SETTINGS_OK, SETTINGS_CANCEL,
+) = range(7)
 
 # Messages above the status line that can be turned off: (kind, label in the picker, name in
 # settings.ini)
@@ -529,15 +530,6 @@ def step_volume(volume, step):
     return max(0, (volume - 1) // 10 * 10)
 
 
-def step_start_volume(volume, step):
-    # The startup volume in the settings: "last", then 0 to 99
-    if volume == "last":
-        return 0 if step > 0 else "last"
-    if volume == 0 and step < 0:
-        return "last"
-    return step_volume(volume, step)
-
-
 def volume_bar(volume, width=10):
     # Each block is 10, and a block shows from 5 up, so 99 fills the bar. Any sound shows a block.
     full = min(width, max(1 if volume else 0, (volume + 5) // 10))
@@ -567,6 +559,14 @@ def format_notifications(kinds):
 def describe_notifications(kinds):
     # Short text for the button in the settings dialog: how many kinds are on
     return f"{len(kinds & ALL_NOTIFICATIONS)} of {len(ALL_NOTIFICATIONS)}..."
+
+
+def update_instructions():
+    # How to update this copy of the player, for the Check for updates dialog
+    if getattr(sys, "frozen", False):
+        name = "nightride-setup.exe" if sys.platform == "win32" else "nightride-linux-x86_64"
+        return ["Open its page, and download", f"{name} there."]
+    return ["Installed with uv? Update with", "uv tool upgrade nightride"]
 
 
 def open_url(url):
@@ -793,8 +793,7 @@ class RadioInterface:
         # Settings dialog: the focused field (see SETTINGS_* below), and the values being edited.
         # Start is "last" or a station, the volume "last" or 0 to 99, the formats are strftime formats.
         self.settings_field = 0
-        self.settings_start = "last"
-        self.settings_volume = 0
+        self.settings_updates = True
         self.settings_clock = ""
         self.settings_date = ""
         self.settings_notify = set(ALL_NOTIFICATIONS)
@@ -822,6 +821,14 @@ class RadioInterface:
         # Stream info dialog: the first row shown, and how many fit
         self.info_scroll = 0
         self.info_height = 1
+        # Check for updates dialog: how the check went ("checking", "newer", "current" or "error",
+        # with the details), whether "Open page" has focus, and which check is the latest, so an
+        # older one that finishes late is ignored
+        self.update_check = {"state": "checking"}
+        self.update_open = True
+        self.update_token = 0
+        # A newer version found at startup, shown once no other dialog or menu is open. None if not.
+        self.update_found = None
 
         if sys.platform == "win32" and sys.stdin and sys.stdin.isatty():
             # blessed reads the keys one byte at a time. In text mode, Windows holds back Enter to see
@@ -894,10 +901,13 @@ class RadioInterface:
             self.notify("Could not read settings.ini, changes won't be saved. See the log", STATUS_MESSAGE_SECONDS * 4, kind="error")
         self.set_station(self.station)
         self.set_mouse(self.MOUSE)
+        if settings.get_bool(self.config, "SETTINGS", "check_updates"):
+            self.check_for_updates(quiet=True)
         self.draw_error = None
         try:
             while self.running:
                 self.read_keys()
+                self.show_found_update()
                 self.check_sync()
                 self.check_new_song()
                 self.save_last_volume()
@@ -990,6 +1000,8 @@ class RadioInterface:
         elif self.mode == "about":
             if key in ENTER_KEYS + ("KEY_ESCAPE", " ", "KEY_F1"):
                 self.mode = "main"
+        elif self.mode == "update":
+            self.update_dialog_key(key)
         else:
             self.main_key(key)
         self.preview_theme()
@@ -1154,31 +1166,25 @@ class RadioInterface:
             self.settings_field = field if on_buttons else field + 1
         elif key == "KEY_UP":
             # Up from the buttons lands on the last field
-            self.settings_field = SETTINGS_NOTIFY if on_buttons else max(SETTINGS_START, field - 1)
+            self.settings_field = SETTINGS_NOTIFY if on_buttons else max(0, field - 1)
         elif key in ("KEY_TAB", "KEY_BTAB"):
             step = 1 if key == "KEY_TAB" else -1
             self.settings_field = (field + step) % (SETTINGS_CANCEL + 1)
-        elif key in ("KEY_SHIFT_LEFT", "KEY_SHIFT_RIGHT") and field == SETTINGS_VOLUME:
-            self.settings_volume = step_start_volume(self.settings_volume, -1 if key == "KEY_SHIFT_LEFT" else 1)
         elif key in ("KEY_LEFT", "KEY_RIGHT"):
             step = -1 if key == "KEY_LEFT" else 1
-            if field == SETTINGS_START:
-                self.settings_start = cycle(["last"] + self.stations, self.settings_start, step)
-            elif field == SETTINGS_VOLUME:
-                self.settings_volume = step_start_volume(self.settings_volume, step * 10)
-            elif field == SETTINGS_CLOCK:
+            if field == SETTINGS_CLOCK:
                 self.settings_clock = cycle(self.clock_formats, self.settings_clock, step)
             elif field == SETTINGS_DATE:
                 self.settings_date = cycle(self.date_formats, self.settings_date, step)
             elif field == SETTINGS_SYNC:
                 self.settings_sync = not self.settings_sync
+            elif field == SETTINGS_UPDATES:
+                self.settings_updates = not self.settings_updates
             elif field in (SETTINGS_OK, SETTINGS_CANCEL):
                 self.settings_field = SETTINGS_CANCEL if field == SETTINGS_OK else SETTINGS_OK
         elif key in ENTER_KEYS + (" ",) and field == SETTINGS_NOTIFY:
             self.open_notifications()
         elif key in ENTER_KEYS and field != SETTINGS_CANCEL:
-            self.config.set("SETTINGS", "default_station", self.settings_start)
-            self.config.set("SETTINGS", "start_volume", str(self.settings_volume))
             self.config.set("SETTINGS", "clock_format", self.settings_clock)
             self.config.set("SETTINGS", "date_format", self.settings_date)
             self.clock_format = self.settings_clock
@@ -1186,6 +1192,7 @@ class RadioInterface:
             self.config.set("SETTINGS", "notifications", format_notifications(self.settings_notify))
             self.config.set("SETTINGS", "sync_song_info", f"{self.settings_sync}")
             self.SYNC = self.settings_sync
+            self.config.set("SETTINGS", "check_updates", f"{self.settings_updates}")
             self.save_config(done="Settings saved")
             self.mode = "main"
         elif key in ENTER_KEYS + ("KEY_ESCAPE",):
@@ -1264,6 +1271,16 @@ class RadioInterface:
         elif key in ENTER_KEYS + ("KEY_ESCAPE", " "):
             self.mode = "main"
 
+    def update_dialog_key(self, key):
+        # "Open page" and "Close" when there is a newer version, otherwise just OK
+        newer = self.update_check["state"] == "newer"
+        if newer and key in ("KEY_LEFT", "KEY_RIGHT", "KEY_TAB", "KEY_BTAB"):
+            self.update_open = not self.update_open
+        elif key in ENTER_KEYS + (" ",) and newer and self.update_open:
+            self.open_release_page()
+        elif key in ENTER_KEYS + ("KEY_ESCAPE", " "):
+            self.mode = "main"
+
     def notifications_dialog_key(self, key):
         # A tick box for each kind, then OK and Cancel on one row
         boxes = len(NOTIFICATION_KINDS)
@@ -1339,6 +1356,7 @@ class RadioInterface:
                     ("~U~ser manual", None, self.open_manual, False, False),
                     ("~S~tream info...", None, self.open_stream_info, False, False),
                     ("~N~ightride.fm on web", None, self.open_website, False, False),
+                    ("~C~heck for updates...", None, self.check_for_updates, False, False),
                     None,
                     ("~A~bout...", None, self.open_about, False, False),
                 ],
@@ -1367,6 +1385,59 @@ class RadioInterface:
 
     def open_about(self):
         self.mode = "about"
+
+    def check_for_updates(self, quiet=False):
+        # Asks GitHub on another thread, so the dialog shows "checking" meanwhile. A quiet check, at
+        # startup, shows the dialog only if there is a newer version.
+        if not quiet:
+            self.mode = "update"
+            self.update_open = True
+            self.update_check = {"state": "checking"}
+        self.update_token += 1
+        thread = threading.Thread(target=self.run_update_check, args=(self.update_token, quiet), daemon=True)
+        thread.start()
+
+    def show_found_update(self):
+        # Not on top of something the user is doing
+        if self.update_found and self.mode == "main":
+            self.update_check = self.update_found
+            self.update_found = None
+            self.update_open = True
+            self.mode = "update"
+
+    def run_update_check(self, token, quiet=False):
+        try:
+            version, url = updates.latest_release(VERSION)
+            if updates.is_newer(version, VERSION):
+                self.logger.log.info(f"Version {version} is out, this is {VERSION}: {url}")
+                result = {"state": "newer", "version": version, "url": url}
+            else:
+                self.logger.log.info(f"No newer version: the newest release is {version}, this is {VERSION}")
+                result = {"state": "current"}
+        except updates.UpdateCheckError as e:
+            cause = f" ({e.__cause__!r})" if e.__cause__ else ""
+            self.logger.log.warning(f"Could not check for updates: {e}{cause}")
+            result = {"state": "error", "error": str(e)}
+        except Exception:
+            self.logger.log.exception("Could not check for updates")
+            result = {"state": "error", "error": "Something went wrong"}
+        if token != self.update_token:
+            # A newer check has started
+            return
+        if not quiet:
+            self.update_check = result
+        elif result["state"] == "newer":
+            self.update_found = result
+
+    def open_release_page(self):
+        url = self.update_check["url"]
+        self.mode = "main"
+        try:
+            open_url(url)
+            self.notify("Opened the release in the browser")
+        except OSError as e:
+            self.logger.log.error(f"Could not open {url}: {e}")
+            self.notify("Could not open the browser", kind="error")
 
     def open_stream_info(self):
         self.mode = "stream_info"
@@ -1563,13 +1634,11 @@ class RadioInterface:
     def open_settings(self):
         self.mode = "settings"
         self.settings_field = 0
-        start = self.config["SETTINGS"]["default_station"]
-        self.settings_start = start if start in self.stations else "last"
-        self.settings_volume = self.start_volume_setting()
         self.settings_clock = self.clock_format
         self.settings_date = self.date_format
         self.settings_notify = parse_notifications(self.config["SETTINGS"]["notifications"])
         self.settings_sync = self.SYNC
+        self.settings_updates = settings.get_bool(self.config, "SETTINGS", "check_updates")
 
     def open_notifications(self):
         # A picker on top of the settings dialog. Its choice is saved with the settings.
@@ -1855,6 +1924,8 @@ class RadioInterface:
             self.draw_station_dialog()
         elif self.mode == "about":
             self.draw_about_dialog()
+        elif self.mode == "update":
+            self.draw_update_dialog()
         elif self.mode == "stream_info":
             self.draw_stream_info_dialog()
         elif self.mode == "settings":
@@ -1901,6 +1972,9 @@ class RadioInterface:
         self.fill(y, 0, 1, self.cols, "menu")
         x = 1
         hints = self.mode
+        if self.mode == "update" and self.update_check["state"] != "newer":
+            # Just the OK button
+            hints = "about"
         if self.mode == "settings" and self.settings_field == SETTINGS_NOTIFY:
             hints = "settings_picker"
         for key, label in STATUS_HINTS[hints]:
@@ -2099,24 +2173,17 @@ class RadioInterface:
 
     def draw_settings_dialog(self):
         w = 44
-        h = 17
+        h = 15
         top = 1 + (self.rows - 2 - (h + 1)) // 2
         left = (self.cols - (w + 2)) // 2
         self.window(top, left, h, w, "dialog", "dialog_border", "Settings")
 
-        volume = self.settings_volume
-        if volume == "last":
-            volume_text = f"{'Last used':<13}"
-        else:
-            volume_text = "".join(volume_bar(volume)) + f" {volume:>2}"
-        start = "Last played" if self.settings_start == "last" else self.settings_start
         # The formats are shown as the time now looks in them
         fields = [
-            ("Startup station", f"◄ {clip(start, 13):<13} ►"),
-            ("Startup volume", f"◄ {volume_text} ►"),
             ("Clock format", f"◄ {clip(format_time(self.settings_clock), 13):<13} ►"),
             ("Date format", f"◄ {clip(format_time(self.settings_date), 13):<13} ►"),
             ("Sync song info", f"◄ {'On' if self.settings_sync else 'Off':<13} ►"),
+            ("Check for updates", f"◄ {'At startup' if self.settings_updates else 'Off':<13} ►"),
             # A button that opens a picker, with how many kinds are on
             ("Notifications", f"{describe_notifications(self.settings_notify):^17}"),
         ]
@@ -2309,6 +2376,39 @@ class RadioInterface:
         centered(top + 8, REPOSITORY, "link", self.open_repository)
         self.button(top + 10, left + (w - 8) // 2, "   OK   ", True, action=self.close_dialog)
 
+
+    def draw_update_dialog(self):
+        check = self.update_check
+        state = check["state"]
+        if state == "checking":
+            lines = [("Asking GitHub for the newest version...", "dialog")]
+        elif state == "error":
+            lines = [(check["error"], "error"), None, (f"This is version {VERSION}.", "dialog")]
+        elif state == "current":
+            lines = [("You have the newest version,", "dialog"), (VERSION, "dialog_value")]
+        else:
+            lines = [(f"Version {check['version']} is out!", "dialog_value"), (f"This is {VERSION}.", "dialog"), None]
+            lines += [(line, "dialog") for line in update_instructions()]
+        w = max(44, max(len(line[0]) for line in lines if line) + 6)
+        h = len(lines) + 7
+        top = 1 + (self.rows - 2 - (h + 1)) // 2
+        left = (self.cols - (w + 2)) // 2
+        self.window(top, left, h, w, "dialog", "dialog_border", "Check for updates")
+        for row, line in enumerate(lines):
+            if line:
+                text, style = line
+                self.put(top + 2 + row, left + (w - len(text)) // 2, text, style)
+
+        buttons_y = top + h - 3
+        if state == "newer":
+            self.button(
+                buttons_y, left + w // 2 - 15, " Open page  ", self.update_open, action=self.open_release_page
+            )
+            self.button(
+                buttons_y, left + w // 2 + 3, "   Close    ", not self.update_open, cancel=True, action=self.close_dialog
+            )
+        else:
+            self.button(buttons_y, left + (w - 8) // 2, "   OK   ", True, action=self.close_dialog)
 
     def stream_info(self):
         # The rows of Help > Stream info: (label, value, style of the value)
