@@ -39,5 +39,6 @@ py-modules = [
     "paths",
     "screen",
     "settings",
+    "updates",
     "win_audio",
 ]

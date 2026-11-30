@@ -55,6 +55,8 @@ DEFAULTS = {
         # Show a song when it starts in the audio, not when the song info says it started, which is
         # some seconds earlier
         "sync_song_info": "True",
+        # Ask GitHub at startup whether a newer version is out. Shows a dialog only if there is one.
+        "check_updates": "True",
         # Measured by the player: seconds from a song's start in the song info to its start in the
         # audio stream, and how far the audio heard is behind the live stream
         "sync_gap": "",
