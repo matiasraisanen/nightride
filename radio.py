@@ -570,13 +570,13 @@ def update_instructions(download):
     # How to update this copy of the player, for the Check for updates dialog. download is the
     # release's file for this copy, or None if the player can't install it itself.
     if download and sys.platform == "win32":
-        return ["Update downloads its installer, and", "asks before installing it."]
+        return ["Press Update to download it.", "Installing asks first."]
     if download:
-        return ["Update downloads it. It replaces", "this one when the player closes."]
+        return ["Press Update to download it."]
     if getattr(sys, "frozen", False):
         name = "nightride-setup.exe" if sys.platform == "win32" else "nightride-linux-x86_64"
-        return ["Open its page, and download", f"{name} there."]
-    return ["Installed with uv? Update with", "uv tool upgrade nightride"]
+        return ["Open page to download", name]
+    return ["With uv, run:", "uv tool upgrade nightride"]
 
 
 def open_url(url):
@@ -1485,7 +1485,7 @@ class RadioInterface:
         if check["kind"] == "linux":
             new, version = check["new"], check["version"]
             self.after_exit = (f"put version {version} in place", lambda: updates.replace_program(new))
-            self.notify(f"Version {version} starts the next time you start the player")
+            self.notify(f"v{version} installs on exit")
         self.mode = "main"
 
     def start_update(self):
@@ -2541,35 +2541,35 @@ class RadioInterface:
         check = self.update_check
         state = check["state"]
         if state == "checking":
-            lines = [("Asking GitHub for the newest version...", "dialog")]
+            lines = [("Checking GitHub...", "dialog")]
         elif state == "error":
-            lines = [(check["error"], "error"), None, (f"This is version {VERSION}.", "dialog")]
+            lines = [(check["error"], "error"), None, (f"Still on v{VERSION}.", "dialog")]
         elif state == "current":
-            lines = [("You have the newest version,", "dialog"), (VERSION, "dialog_value")]
+            lines = [("Up to date!", "dialog"), (f"v{VERSION}", "dialog_value")]
         else:
-            lines = [(f"Version {check['version']} is out!", "dialog_value"), (f"This is {VERSION}.", "dialog"), None]
+            lines = [("New update available!", "dialog_value"), (f"v{VERSION} -> v{check['version']}", "dialog"), None]
             lines += [(line, "dialog") for line in update_instructions(check.get("download"))]
         if state == "downloading":
             part = min(1.0, check["done"] / check["size"])
             filled = int(part * 30)
             lines = [
-                (f"Downloading version {check['version']}...", "dialog"),
+                (f"Downloading v{check['version']}...", "dialog"),
                 None,
                 ("█" * filled + "░" * (30 - filled) + f" {int(part * 100):3}%", "dialog_value"),
             ]
         elif state == "ready" and check["kind"] == "windows":
             lines = [
-                (f"Version {check['version']} is downloaded.", "dialog_value"),
+                (f"v{check['version']} downloaded!", "dialog_value"),
                 None,
-                ("Install closes the player, installs", "dialog"),
-                ("the new version and starts it.", "dialog"),
+                ("Install: close, update, reopen.", "dialog"),
+                (f"Later: stay on v{VERSION}.", "dialog"),
             ]
         elif state == "ready":
             lines = [
-                (f"Version {check['version']} is downloaded.", "dialog_value"),
+                (f"v{check['version']} downloaded!", "dialog_value"),
                 None,
-                ("Restart starts it now. Later puts it in", "dialog"),
-                ("place when you close the player.", "dialog"),
+                ("Restart: use it now.", "dialog"),
+                ("Later: update on exit.", "dialog"),
             ]
         buttons = self.update_buttons()
         # Three columns between buttons, and one more for each button's shadow
