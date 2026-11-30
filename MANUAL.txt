@@ -92,13 +92,14 @@ The stand-alone Linux program and the installed Windows player can update
 themselves: the dialog then also has an Update button. Nothing is downloaded
 or installed unless you choose it. Close leaves the player as it is.
 
-  Linux     Update downloads the new program, checks it, and puts it in
-            place of the one you run. The music keeps playing. Restart
-            starts the new version now. Later keeps the old one running
-            until you next start the player.
+  Linux     Update downloads the new program and checks it. The music
+            keeps playing. Restart puts it in place of the old one and
+            starts it. Later puts it in place when you close the player,
+            so the new version starts the next time.
   Windows   Update downloads the installer and checks it. Install then
             closes the player, installs the new version and starts it.
-            Later leaves the old version installed.
+            Later leaves the old version installed. Update downloads the
+            installer again.
 
 Esc or Cancel stops a download. The download is checked against the checksum
 GitHub lists for it. The Linux program must be in a folder you can write to.

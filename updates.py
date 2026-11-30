@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 import urllib3
 
@@ -17,9 +18,9 @@ RELEASES_URL = "https://api.github.com/repos/matiasraisanen/nightride/releases/l
 # Downloads are taken only from the project's own releases
 DOWNLOAD_PREFIX = "https://github.com/matiasraisanen/nightride/releases/download/"
 TIMEOUT_SECONDS = 10
-# No download answers slower than this between two pieces
+# A download that sends nothing for this many seconds has failed
 DOWNLOAD_READ_SECONDS = 30
-# The builds are 25 to 40 MB. Anything far bigger isn't one.
+# The builds are tens of MB. Anything far bigger isn't one.
 MAX_DOWNLOAD_BYTES = 300 * 1024 * 1024
 # The release's file for each kind of stand-alone build
 DOWNLOADS = {"linux": "nightride-linux-x86_64", "windows": "nightride-setup.exe"}
@@ -27,6 +28,8 @@ DOWNLOADS = {"linux": "nightride-linux-x86_64", "windows": "nightride-setup.exe"
 INSTALLER_FOLDER = "nightride-update"
 # The new Linux program is downloaded next to the old one under this name, plus some random letters
 PARTIAL_PREFIX = ".nightride-update-"
+# Downloads older than this are leftovers. A newer one may belong to another running player.
+LEFTOVER_SECONDS = 60 * 60
 
 
 class UpdateError(Exception):
@@ -134,8 +137,8 @@ def find_download(downloads):
 
 def download(item, file, current_version, progress, cancelled):
     # Writes the download to file, an open binary file. progress is called with the bytes so far.
-    # Stops with UpdateCancelled soon after cancelled() turns true. The result must have the size
-    # and checksum GitHub listed, or UpdateError is raised.
+    # Stops with UpdateCancelled at the next piece after cancelled() turns true. The result must
+    # have the size and checksum GitHub listed, or UpdateError is raised.
     http = urllib3.PoolManager(
         timeout=urllib3.Timeout(connect=TIMEOUT_SECONDS, read=DOWNLOAD_READ_SECONDS),
         # GitHub redirects downloads to its file servers
@@ -168,7 +171,11 @@ def download(item, file, current_version, progress, cancelled):
             response.release_conn()
         http.clear()
     if done != item["size"] or checksum.hexdigest() != item["sha256"]:
-        raise UpdateError("The download is damaged")
+        # The cause is for the log
+        raise UpdateError("The download is damaged") from ValueError(
+            f"got {done} bytes with SHA-256 {checksum.hexdigest()}, "
+            f"expected {item['size']} bytes with SHA-256 {item['sha256']}"
+        )
 
 
 def own_environment():
@@ -190,57 +197,75 @@ def program_path():
     return os.path.realpath(sys.executable)
 
 
-def install_linux(item, version, current_version, progress, cancelled):
-    # Downloads the new program and puts it in place of the running one. The running one carries
-    # on from memory until it is restarted. Raises UpdateError, and then nothing has changed.
+def download_linux(item, version, current_version, progress, cancelled):
+    # Downloads the new program next to the running one, checks it, and returns where it is.
+    # The running program's file is not touched: replace_program() does that, once the player has
+    # shut down. Raises UpdateError, and then nothing is left behind.
     program = program_path()
     folder = os.path.dirname(program)
-    if not os.access(folder, os.W_OK):
-        raise UpdateError(f"Can't write to {folder}")
     try:
-        # In the same folder, so the swap at the end is one step that can't stop halfway
+        if not os.access(folder, os.W_OK):
+            raise PermissionError(f"{folder} is not writable")
+        # In the same folder, so the swap is one step that can't stop halfway
         handle, new = tempfile.mkstemp(prefix=PARTIAL_PREFIX, dir=folder)
     except OSError as e:
-        raise UpdateError(f"Can't write to {folder}") from e
+        raise UpdateError("Can't write to the program's folder") from e
     try:
-        with os.fdopen(handle, "wb") as file:
-            download(item, file, current_version, progress, cancelled)
         try:
+            with os.fdopen(handle, "wb") as file:
+                download(item, file, current_version, progress, cancelled)
+                # On the disk before it can replace the program that works
+                file.flush()
+                os.fsync(file.fileno())
             os.chmod(new, stat.S_IMODE(os.stat(program).st_mode) | stat.S_IXUSR)
         except OSError as e:
             raise UpdateError("Could not save the download") from e
         check_runs(new, version)
         if cancelled():
             raise UpdateCancelled("Cancelled")
-        try:
-            os.replace(new, program)
-        except OSError as e:
-            raise UpdateError(f"Could not replace {program}") from e
     except BaseException:
-        try:
-            os.unlink(new)
-        except OSError:
-            pass
+        remove_file(new)
         raise
+    return new
+
+
+def remove_file(path):
+    # Removes a download that won't be used. If it can't be, clean_up() tries again at a later start.
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
 
 
 def check_runs(program, version):
     # A build made for a newer Linux than this one doesn't start. Found out before it replaces the
-    # one that works.
+    # one that works. It must also say it is the version the release says it is.
     try:
         result = subprocess.run(
             [program, "--version"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             env=own_environment(),
             timeout=60,
         )
-        works = result.returncode == 0 and result.stdout.decode(errors="replace").split()[-1:] == [version]
-    except (OSError, subprocess.SubprocessError):
-        works = False
-    if not works:
-        raise UpdateError(f"Version {version} doesn't run on this computer")
+    except (OSError, subprocess.SubprocessError) as e:
+        raise UpdateError(f"Version {version} doesn't run on this computer") from e
+    output = result.stdout.decode(errors="replace").strip()
+    if result.returncode != 0:
+        errors = result.stderr.decode(errors="replace").strip()[-500:]
+        raise UpdateError(f"Version {version} doesn't run on this computer") from RuntimeError(
+            f"--version ended with {result.returncode}: {errors!r}"
+        )
+    said = parse_version(output.split()[-1]) if output else None
+    if said != parse_version(version):
+        raise UpdateError(f"The download isn't version {version}") from ValueError(f"--version said {output[-200:]!r}")
+
+
+def replace_program(new):
+    # Puts the downloaded program in place of this one. Call it after the interface and the audio
+    # have shut down: a running stand-alone build still reads parts of itself from its file.
+    os.replace(new, program_path())
 
 
 def restart():
@@ -259,26 +284,28 @@ def download_installer(item, current_version, progress, cancelled):
     folder = installer_folder()
     path = os.path.join(folder, DOWNLOADS["windows"])
     try:
-        os.makedirs(folder, exist_ok=True)
-        with open(path, "wb") as file:
-            download(item, file, current_version, progress, cancelled)
-    except OSError as e:
-        raise UpdateError("Could not save the download") from e
-    except BaseException:
         try:
-            os.unlink(path)
-        except OSError:
-            pass
+            os.makedirs(folder, exist_ok=True)
+            with open(path, "wb") as file:
+                download(item, file, current_version, progress, cancelled)
+        except OSError as e:
+            raise UpdateError("Could not save the download") from e
+    except BaseException:
+        remove_file(path)
         raise
     return path
 
 
 def run_installer(path):
-    # Starts the Windows installer on its own. It shows its progress but asks nothing, installs
-    # where the player is installed now, and starts the player again. Call it last: it can't
-    # replace the files of a player that is still running.
+    # Starts the Windows installer on its own. It shows its progress and skips the wizard's
+    # questions, installs where the player is installed now, and starts the player again. It can
+    # still show an error, or Windows' administrator prompt if the player is installed for all
+    # users. Call it last: it can't replace the files of a player that is still running.
     subprocess.Popen(
-        [path, "/SILENT", "/NORESTART", "/RELAUNCH=1"],
+        # The installer must not also start the player again by itself, if it finds it still closing
+        [path, "/SILENT", "/NORESTART", "/NORESTARTAPPLICATIONS", "/RELAUNCH=1"],
+        # So the player it starts is a new program, not a part of this one
+        env=own_environment(),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -288,16 +315,21 @@ def run_installer(path):
 
 
 def clean_up():
-    # Removes what earlier updates left behind: the Windows installer, and downloads that were cut
-    # short by the player being closed. Called at startup. Never raises.
+    # Removes what earlier updates left behind: the Windows installer, used or not, and Linux
+    # downloads that were never put in place. Called at startup. Never raises: the player starts
+    # fine with leftovers, and the next start tries again.
     try:
         kind = install_kind()
         if kind == "windows":
-            # Fails while the installer is still running. The next start gets it.
+            # Fails while the installer is still running
             shutil.rmtree(installer_folder(), ignore_errors=True)
         elif kind == "linux":
             pattern = os.path.join(glob.escape(os.path.dirname(program_path())), PARTIAL_PREFIX + "*")
             for path in glob.glob(pattern):
-                os.unlink(path)
-    except OSError:
+                try:
+                    if time.time() - os.stat(path).st_mtime > LEFTOVER_SECONDS:
+                        os.unlink(path)
+                except OSError:
+                    pass
+    except Exception:
         pass

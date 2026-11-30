@@ -44,7 +44,7 @@ To update, choose *Help* → *Check for updates* → *Update* in the player. It 
 
 Python and VLC are included, so nothing else needs to be installed. It runs on 64-bit PCs with glibc 2.36 or newer: Debian 12, Ubuntu 22.10, Fedora 37 and later. On older ones, such as Ubuntu 22.04, install it with uv instead. The VU meter needs `parec` and `pactl`, which come with PulseAudio and PipeWire on most desktops.
 
-To update, choose *Help* → *Check for updates* → *Update* in the player. It downloads the new program and puts it in place of the old one, so keep it in a folder you can write to, like `~/.local/bin`.
+To update, choose *Help* → *Check for updates* → *Update* in the player. It downloads the new program, and puts it in place of the old one when the player restarts or closes, so keep it in a folder you can write to, like `~/.local/bin`.
 
 #### With uv
 
