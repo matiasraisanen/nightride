@@ -516,7 +516,7 @@ def visible_len(text):
 
 # Semantic versioning (semver.org). Keep in step with the version in pyproject.toml: the Windows
 # build checks that they match.
-VERSION = "2.1.0"
+VERSION = "2.0.0"
 
 MAX_VOLUME = 99
 
