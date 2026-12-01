@@ -2834,16 +2834,16 @@ def duration(seconds):
     return f"{seconds // 3600} h {seconds % 3600 // 60} min"
 
 
-def test_stream(station, sound=True, meter=False):
+def test_stream(station, sound=True, meter=False, loglevel=logging.INFO):
     # Plays a station for a few seconds without the interface. Returns True if it played.
     # With meter, the VU meter must show the sound too.
     from audio_player import AudioPlayer
 
     config = settings.load()
     vlc_args = () if sound else ("--aout=dummy",)
-    player = AudioPlayer(config["URLS"]["audio_stream_base_url"], vlc_args=vlc_args)
+    player = AudioPlayer(config["URLS"]["audio_stream_base_url"], loglevel=loglevel, vlc_args=vlc_args)
     if meter:
-        level_meter = LevelMeter()
+        level_meter = LevelMeter(loglevel=loglevel)
         level_meter.enabled = True
     print(f"Connecting to {station}...")
     player.play(station)
@@ -2891,7 +2891,7 @@ def main():
 
     try:
         if args.test_stream:
-            sys.exit(0 if test_stream(args.test_stream, sound=not args.no_sound, meter=args.test_meter) else 1)
+            sys.exit(0 if test_stream(args.test_stream, sound=not args.no_sound, meter=args.test_meter, loglevel=logging.DEBUG if args.debug else logging.INFO) else 1)
         # What an earlier update left behind
         updates.clean_up()
         interface = RadioInterface(loglevel=logging.DEBUG if args.debug else logging.INFO)

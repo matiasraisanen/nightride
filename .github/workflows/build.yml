@@ -99,7 +99,7 @@ jobs:
       - name: Try the VU meter
         run: |
           system_profiler SPAudioDataType
-          "$(uv tool dir --bin)/nightride" --test-stream chillsynth --test-meter || { cat ~/.local/state/nightride/radio.log; exit 1; }
+          "$(uv tool dir --bin)/nightride" --test-stream chillsynth --test-meter --debug || { cat ~/.local/state/nightride/radio.log; exit 1; }
           cat ~/.local/state/nightride/radio.log
 
       # Starts the interface for a few seconds, and fails if it crashes or logs an error

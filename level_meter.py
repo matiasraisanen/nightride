@@ -243,6 +243,9 @@ class LevelMeter:
                 process = mac_audio.own_process_object()
                 if process is None:
                     # Nothing played yet
+                    if last_problem != "no process":
+                        self.logger.log.debug("VU meter: CoreAudio doesn't know this process yet")
+                    last_problem = "no process"
                     time.sleep(0.5)
                     continue
                 tap = mac_audio.Tap(process)
@@ -272,9 +275,25 @@ class LevelMeter:
         channels = tap.format.channels_per_frame
         pending = [array.array("f"), array.array("f")]
         checked = time.time()
+        # For the debug log and the silence warning: buffers and the loudest sample in the last
+        # second, and whether any sound has come at all
+        buffers = 0
+        loudest = 0.0
+        heard = False
+        started = time.time()
         while self.enabled:
             if time.time() - checked > 1:
                 checked = time.time()
+                self.logger.log.debug(f"VU meter: {buffers} buffers in the last second, loudest sample {loudest:.4f}")
+                heard = heard or loudest > 0
+                if not heard and buffers and checked - started > 5:
+                    # macOS gives silence when it isn't allowed to record
+                    self.logger.log.warning(
+                        "VU meter: the recording is all silence. The terminal may need permission to record audio."
+                    )
+                    heard = True
+                buffers = 0
+                loudest = 0.0
                 # The aggregate device is tied to the output device, so start again on a new one
                 if mac_audio.default_output_device() != tap.output_device:
                     self.logger.log.info("The audio output device changed. Starting the VU meter again.")
@@ -296,6 +315,9 @@ class LevelMeter:
                 if len(chunk) > 1:
                     right = array.array("f")
                     right.frombytes(chunk[1])
+            buffers += 1
+            if self.logger.log.isEnabledFor(logging.DEBUG) or not heard:
+                loudest = max(loudest, max(map(abs, left), default=0.0), max(map(abs, right), default=0.0))
             pending[0].extend(left)
             pending[1].extend(right)
             while len(pending[0]) >= chunk_frames and len(pending[1]) >= chunk_frames:
