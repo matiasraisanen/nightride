@@ -95,6 +95,13 @@ jobs:
       - name: Try a stream
         run: '"$(uv tool dir --bin)/nightride" --test-stream chillsynth --no-sound'
 
+      # Plays a station on the runner's sound device, and checks that the VU meter shows it
+      - name: Try the VU meter
+        run: |
+          system_profiler SPAudioDataType
+          "$(uv tool dir --bin)/nightride" --test-stream chillsynth --test-meter || { cat ~/.local/state/nightride/radio.log; exit 1; }
+          cat ~/.local/state/nightride/radio.log
+
       # Starts the interface for a few seconds, and fails if it crashes or logs an error
       - name: Try the interface
         run: python3 .github/try_interface.py "$(uv tool dir --bin)/nightride" ~/.local/state/nightride/radio.log "Not available on macOS"

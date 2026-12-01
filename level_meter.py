@@ -15,6 +15,11 @@ if sys.platform == "win32":
         import win_audio
     except ImportError:
         win_audio = None
+elif sys.platform == "darwin":
+    try:
+        import mac_audio
+    except OSError:
+        mac_audio = None
 
 RATE = 22050
 CHUNK_FRAMES = RATE // 20  # 50 ms of audio per measurement
@@ -37,6 +42,9 @@ class LevelMeter:
     # by our process id and record just that stream with parec. The recording is taken after the stream's
     # volume is applied, so we add the volume back to show the level of the music itself.
     #
+    # On macOS 14.2 and newer, we tap our own process's sound (see mac_audio.py). That too is recorded
+    # after the volume is applied, so the volume is added back.
+    #
     # On Windows, we find our audio session by process id and read its peak meter (see win_audio.py).
     # That meter measures before the volume is applied, so nothing is added back. It gives the loudest
     # samples rather than the average, so WIN_PEAK_TO_AVERAGE_DB is taken off.
@@ -56,6 +64,8 @@ class LevelMeter:
         self.peaks = [FLOOR_DB, FLOOR_DB]
         self.peak_times = [0.0, 0.0]
         self.updated = 0.0
+        # The player's volume, 0 to 100. Only the macOS meter needs it, as it can't ask the sound system.
+        self.volume = 100
 
         if sys.platform == "win32":
             self.available = win_audio is not None
@@ -63,9 +73,9 @@ class LevelMeter:
             self.missing = "Needs pycaw"
             run = self.run_windows
         elif sys.platform == "darwin":
-            # macOS has neither parec nor pycaw
-            self.available = False
-            self.missing = "Not available on macOS"
+            self.available = mac_audio is not None and mac_audio.SUPPORTED
+            self.missing = "Not available on macOS" if mac_audio is None else "Needs macOS 14.2"
+            run = self.run_mac
         else:
             self.available = bool(shutil.which("parec") and audio_streams.available())
             self.missing = "Needs parec and pactl"
@@ -220,7 +230,88 @@ class LevelMeter:
                     return
                 gain_db = -math.inf if session.silenced() else 0.0
 
-    ### Both ###
+    ### macOS ###
+
+    def run_mac(self):
+        # The last problem logged, so one that repeats is logged once
+        last_problem = None
+        while True:
+            if not self.enabled:
+                time.sleep(0.5)
+                continue
+            try:
+                process = mac_audio.own_process_object()
+                if process is None:
+                    # Nothing played yet
+                    time.sleep(0.5)
+                    continue
+                tap = mac_audio.Tap(process)
+            except Exception as e:
+                problem = str(e)
+                if problem != last_problem:
+                    self.logger.log.warning(f"VU meter: {problem}")
+                last_problem = problem
+                time.sleep(2)
+                continue
+            last_problem = None
+            self.logger.log.debug(
+                f"Recording our own audio for the VU meter: {tap.format.sample_rate:.0f} Hz, "
+                f"{tap.format.channels_per_frame} channels, {'' if tap.interleaved else 'not '}interleaved"
+            )
+            try:
+                self.meter_tap(tap)
+            except Exception:
+                self.logger.log.exception("VU meter recording failed")
+                time.sleep(1)
+            finally:
+                tap.close()
+
+    def meter_tap(self, tap):
+        # Shows the tap's levels until the meter is turned off or the output device changes
+        chunk_frames = max(1, round(tap.format.sample_rate * CHUNK_FRAMES / RATE))
+        channels = tap.format.channels_per_frame
+        pending = [array.array("f"), array.array("f")]
+        checked = time.time()
+        while self.enabled:
+            if time.time() - checked > 1:
+                checked = time.time()
+                # The aggregate device is tied to the output device, so start again on a new one
+                if mac_audio.default_output_device() != tap.output_device:
+                    self.logger.log.info("The audio output device changed. Starting the VU meter again.")
+                    return
+            try:
+                chunk = tap.chunks.popleft()
+            except IndexError:
+                time.sleep(0.01)
+                continue
+            if tap.interleaved:
+                samples = array.array("f")
+                samples.frombytes(chunk[0])
+                left = samples[0::channels]
+                right = samples[1::channels] if channels > 1 else left
+            else:
+                left = array.array("f")
+                left.frombytes(chunk[0])
+                right = left
+                if len(chunk) > 1:
+                    right = array.array("f")
+                    right.frombytes(chunk[1])
+            pending[0].extend(left)
+            pending[1].extend(right)
+            while len(pending[0]) >= chunk_frames and len(pending[1]) >= chunk_frames:
+                levels = [self.to_db(self.rms(channel[:chunk_frames])) for channel in pending]
+                for channel in pending:
+                    del channel[:chunk_frames]
+                self.update(levels, self.mac_gain_db())
+
+    def mac_gain_db(self):
+        # VLC on macOS turns its volume into a gain of (volume / 100) cubed, and the tap records the
+        # sound after that
+        if self.volume <= 0:
+            return -math.inf
+        return 60 * math.log10(self.volume / 100)
+
+    ### All platforms ###
 
     def update(self, levels_db, gain_db):
         # levels_db: [left, right] levels as measured, after the volume (gain_db) was applied

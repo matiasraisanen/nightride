@@ -772,6 +772,7 @@ class RadioInterface:
         self.volume_changed_at = None
         self.muted = False
         self.api.audioPlayer.set_volume(self.volume)
+        self.level_meter.volume = self.volume
         self.station = self.config["SETTINGS"]["default_station"]
         if self.station == "last":
             self.station = self.config["SETTINGS"]["last_station"]
@@ -1850,7 +1851,9 @@ class RadioInterface:
             self.set_station(self.stations[index])
 
     def apply_volume(self):
-        self.api.audioPlayer.set_volume(0 if self.muted else self.volume)
+        volume = 0 if self.muted else self.volume
+        self.api.audioPlayer.set_volume(volume)
+        self.level_meter.volume = volume
 
     def change_volume(self, step):
         # step is 1 or 10, up or down: see step_volume
@@ -2831,13 +2834,17 @@ def duration(seconds):
     return f"{seconds // 3600} h {seconds % 3600 // 60} min"
 
 
-def test_stream(station, sound=True):
+def test_stream(station, sound=True, meter=False):
     # Plays a station for a few seconds without the interface. Returns True if it played.
+    # With meter, the VU meter must show the sound too.
     from audio_player import AudioPlayer
 
     config = settings.load()
     vlc_args = () if sound else ("--aout=dummy",)
     player = AudioPlayer(config["URLS"]["audio_stream_base_url"], vlc_args=vlc_args)
+    if meter:
+        level_meter = LevelMeter()
+        level_meter.enabled = True
     print(f"Connecting to {station}...")
     player.play(station)
     if not player.started.wait(20):
@@ -2846,8 +2853,21 @@ def test_stream(station, sound=True):
     print("Playing. Listening for 5 seconds...")
     time.sleep(5)
     ok = not player.dropped
+    if not ok:
+        print(f"FAILED: the stream stopped. See the log for details: {LOG_FILE}")
+    if meter:
+        levels, peaks = level_meter.get()
+        if not level_meter.available:
+            print(f"FAILED: the VU meter says {level_meter.missing!r}")
+            ok = False
+        elif max(peaks) <= FLOOR_DB:
+            print("FAILED: the VU meter showed nothing")
+            ok = False
+        else:
+            print(f"VU meter: left {levels[0]:.1f} dB, right {levels[1]:.1f} dB")
     player.shutdown()
-    print("OK" if ok else f"FAILED: the stream stopped. See the log for details: {LOG_FILE}")
+    if ok:
+        print("OK")
     return ok
 
 
@@ -2865,11 +2885,13 @@ def main():
     parser.add_argument("--debug", action="store_true", help="log every key press and more, for finding bugs")
     # With --test-stream: decode the stream but don't play it, for testing on machines without sound
     parser.add_argument("--no-sound", action="store_true", help=argparse.SUPPRESS)
+    # With --test-stream: check that the VU meter shows the sound
+    parser.add_argument("--test-meter", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
     try:
         if args.test_stream:
-            sys.exit(0 if test_stream(args.test_stream, sound=not args.no_sound) else 1)
+            sys.exit(0 if test_stream(args.test_stream, sound=not args.no_sound, meter=args.test_meter) else 1)
         # What an earlier update left behind
         updates.clean_up()
         interface = RadioInterface(loglevel=logging.DEBUG if args.debug else logging.INFO)
