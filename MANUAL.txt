@@ -77,7 +77,7 @@ closes.
 Press F10, or Alt and the underlined letter of a menu, like Alt-R for Radio.
 
   Radio     Stations, Recently played, Find this song, Mute, Exit
-  Options   VU meter, Clock, Date, Mouse, and Settings
+  Options   Clock, Date, Mouse, VU meter, and Settings
   Theme     The colour themes
   Help      Keys, User manual, Stream info, the Nightride.fm website, Check
             for updates, About
