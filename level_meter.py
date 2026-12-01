@@ -62,12 +62,16 @@ class LevelMeter:
             # What the meter shows when it isn't available
             self.missing = "Needs pycaw"
             run = self.run_windows
+        elif sys.platform == "darwin":
+            # macOS has neither parec nor pycaw
+            self.available = False
+            self.missing = "Not available on macOS"
         else:
             self.available = bool(shutil.which("parec") and audio_streams.available())
             self.missing = "Needs parec and pactl"
             run = self.run
         if not self.available:
-            self.logger.log.warning(f"VU meter is not available: {self.missing}")
+            self.logger.log.warning(f"VU meter: {self.missing}")
             return
 
         thread = threading.Thread(target=run)
