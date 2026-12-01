@@ -116,7 +116,7 @@ jobs:
 
       # Starts the interface for a few seconds, and fails if it crashes or logs an error
       - name: Try the interface
-        run: python3 .github/try_interface.py "$(uv tool dir --bin)/nightride" ~/.local/state/nightride/radio.log "Not available on macOS"
+        run: python3 .github/try_interface.py "$(uv tool dir --bin)/nightride" ~/.local/state/nightride/radio.log "Volume"
 
   release:
     if: github.event_name == 'release'

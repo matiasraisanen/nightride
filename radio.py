@@ -2834,6 +2834,38 @@ def duration(seconds):
     return f"{seconds // 3600} h {seconds % 3600 // 60} min"
 
 
+def average_level(level_meter, seconds):
+    # The meter's average level over some seconds, both channels together
+    readings = []
+    end = time.time() + seconds
+    while time.time() < end:
+        readings += level_meter.get()[0]
+        time.sleep(0.1)
+    return sum(readings) / len(readings)
+
+
+def test_meter(player, level_meter):
+    # The meter must show the sound, and the same level at full and half volume, since it shows
+    # the music itself
+    if not level_meter.available:
+        print(f"FAILED: the VU meter says {level_meter.missing!r}")
+        return False
+    full = average_level(level_meter, 4)
+    if full <= FLOOR_DB:
+        print("FAILED: the VU meter showed nothing")
+        return False
+    player.set_volume(50)
+    level_meter.volume = 50
+    time.sleep(1)
+    half = average_level(level_meter, 4)
+    print(f"VU meter: {full:.1f} dB at volume 100, {half:.1f} dB at volume 50")
+    # Music changes too, but a volume left in would take off 18 dB
+    if abs(full - half) > 6:
+        print("FAILED: the volume changes the VU meter's level")
+        return False
+    return True
+
+
 def test_stream(station, sound=True, meter=False, loglevel=logging.INFO):
     # Plays a station for a few seconds without the interface. Returns True if it played.
     # With meter, the VU meter must show the sound too.
@@ -2843,6 +2875,8 @@ def test_stream(station, sound=True, meter=False, loglevel=logging.INFO):
     vlc_args = () if sound else ("--aout=dummy",)
     player = AudioPlayer(config["URLS"]["audio_stream_base_url"], loglevel=loglevel, vlc_args=vlc_args)
     if meter:
+        # The meter is checked at full volume and then at half
+        player.set_volume(100)
         level_meter = LevelMeter(loglevel=loglevel)
         level_meter.enabled = True
     print(f"Connecting to {station}...")
@@ -2855,16 +2889,8 @@ def test_stream(station, sound=True, meter=False, loglevel=logging.INFO):
     ok = not player.dropped
     if not ok:
         print(f"FAILED: the stream stopped. See the log for details: {LOG_FILE}")
-    if meter:
-        levels, peaks = level_meter.get()
-        if not level_meter.available:
-            print(f"FAILED: the VU meter says {level_meter.missing!r}")
-            ok = False
-        elif max(peaks) <= FLOOR_DB:
-            print("FAILED: the VU meter showed nothing")
-            ok = False
-        else:
-            print(f"VU meter: left {levels[0]:.1f} dB, right {levels[1]:.1f} dB")
+    if meter and ok:
+        ok = test_meter(player, level_meter)
     player.shutdown()
     if ok:
         print("OK")
