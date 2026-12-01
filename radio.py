@@ -1332,10 +1332,11 @@ class RadioInterface:
             (
                 "~O~ptions",
                 [
-                    ("~V~U meter", "V", self.toggle_vu_meter, self.VU_METER, True),
+                    # In alphabetical order
                     ("~C~lock", "C", self.toggle_clock, self.CLOCK, True),
                     ("~D~ate", "D", self.toggle_date, self.DATE, True),
                     ("Mo~u~se", None, self.toggle_mouse, self.MOUSE, True),
+                    ("~V~U meter", "V", self.toggle_vu_meter, self.VU_METER, True),
                     None,
                     ("~S~ettings...", None, self.open_settings, False, False),
                 ],
@@ -1352,12 +1353,14 @@ class RadioInterface:
             (
                 "~H~elp",
                 [
+                    # Using the player, then the radio, then the program itself
                     ("~K~eys...", "F1", self.open_help, False, False),
                     ("~U~ser manual", None, self.open_manual, False, False),
+                    None,
                     ("~S~tream info...", None, self.open_stream_info, False, False),
                     ("~N~ightride.fm on web", None, self.open_website, False, False),
-                    ("~C~heck for updates...", None, self.check_for_updates, False, False),
                     None,
+                    ("~C~heck for updates...", None, self.check_for_updates, False, False),
                     ("~A~bout...", None, self.open_about, False, False),
                 ],
             ),
