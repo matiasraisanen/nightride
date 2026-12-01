@@ -95,6 +95,14 @@ jobs:
       - name: Try a stream
         run: '"$(uv tool dir --bin)/nightride" --test-stream chillsynth --no-sound'
 
+      # The VU meter records the player's own sound, which macOS allows only after asking, and
+      # nobody answers on the runner. Allow it ahead for the runner's agent, which macOS holds
+      # responsible for the processes it starts.
+      - name: Allow recording audio
+        run: |
+          db="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
+          sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, flags, last_modified) VALUES ('kTCCServiceAudioCapture', '/opt/hca/hosted-compute-agent', 1, 2, 4, 1, 0, strftime('%s', 'now'))" || { sqlite3 "$db" ".schema access"; exit 1; }
+
       # Plays a station on the runner's sound device, and checks that the VU meter shows it
       - name: Try the VU meter
         run: |

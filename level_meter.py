@@ -263,6 +263,8 @@ class LevelMeter:
             )
             try:
                 self.meter_tap(tap)
+                if not self.available:
+                    return
             except Exception:
                 self.logger.log.exception("VU meter recording failed")
                 time.sleep(1)
@@ -286,12 +288,13 @@ class LevelMeter:
                 checked = time.time()
                 self.logger.log.debug(f"VU meter: {buffers} buffers in the last second, loudest sample {loudest:.4f}")
                 heard = heard or loudest > 0
-                if not heard and buffers and checked - started > 5:
-                    # macOS gives silence when it isn't allowed to record
-                    self.logger.log.warning(
-                        "VU meter: the recording is all silence. The terminal may need permission to record audio."
-                    )
-                    heard = True
+                if not heard and buffers and self.volume > 0 and checked - started > 5:
+                    # Only silence since the start: macOS gives that when recording isn't allowed.
+                    # Allowing it later takes a restart of the player.
+                    self.logger.log.warning("VU meter: the recording is all silence. Is recording audio allowed?")
+                    self.missing = "Not allowed to record audio"
+                    self.available = False
+                    return
                 buffers = 0
                 loudest = 0.0
                 # The aggregate device is tied to the output device, so start again on a new one
