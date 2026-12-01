@@ -203,7 +203,9 @@ class Tap:
     # Records what one process plays. Call close() when done. Chunks of audio, as raw bytes, wait
     # in `chunks`. `format` tells what they are.
 
-    def __init__(self, process):
+    def __init__(self, process, log=lambda message: None):
+        # log is called with each step, for the debug log
+        self.log = log
         self.tap = None
         self.device = None
         self.proc_id = None
@@ -236,6 +238,7 @@ class Tap:
             _send(description, "setName:", name, restype=None, argtypes=(c_void_p,))
             _cf.CFRelease(name)
             tap = c_uint32()
+            self.log("Creating the tap")
             _check(_core_audio.AudioHardwareCreateProcessTap(description, byref(tap)), "Creating the tap")
             self.tap = tap.value
         finally:
@@ -273,6 +276,7 @@ class Tap:
         finally:
             for value in values:
                 _cf.CFRelease(value)
+        self.log("Creating the aggregate device")
         try:
             device = c_uint32()
             status = _core_audio.AudioHardwareCreateAggregateDevice(description, byref(device))
@@ -281,6 +285,7 @@ class Tap:
         finally:
             _cf.CFRelease(description)
 
+        self.log("Starting recording")
         proc_id = c_void_p()
         _check(
             _core_audio.AudioDeviceCreateIOProcID(self.device, self._callback, None, byref(proc_id)),

@@ -248,7 +248,7 @@ class LevelMeter:
                     last_problem = "no process"
                     time.sleep(0.5)
                     continue
-                tap = mac_audio.Tap(process)
+                tap = mac_audio.Tap(process, log=lambda step: self.logger.log.debug(f"VU meter: {step}"))
             except Exception as e:
                 problem = str(e)
                 if problem != last_problem:
