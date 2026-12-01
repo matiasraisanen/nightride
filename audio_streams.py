@@ -3,6 +3,7 @@ import math
 import os
 import shutil
 import subprocess
+import sys
 
 
 def parse_db(text):
@@ -11,7 +12,8 @@ def parse_db(text):
 
 
 def available():
-    return bool(shutil.which("pactl"))
+    # Only Linux plays through PulseAudio. A pactl installed on macOS wouldn't see VLC's stream.
+    return sys.platform.startswith("linux") and bool(shutil.which("pactl"))
 
 
 def find_own_stream():

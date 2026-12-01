@@ -31,7 +31,8 @@ Contents
 
 Run "nightride" in a terminal. On Windows, start "Nightride player" from the
 Start menu. The Linux download runs as ./nightride-linux-x86_64, or as
-nightride once renamed and put in ~/.local/bin.
+nightride once renamed and put in ~/.local/bin. On macOS, install VLC and then
+the player with uv, as the README tells.
 
   nightride --test-stream [STATION]
       Plays a station for a few seconds without the interface, and says
@@ -228,7 +229,7 @@ Help > Stream info shows how the stream is doing. It updates while it is open.
 11. SETTINGS AND FILES
 ----------------------
 
-  Linux
+  Linux and macOS
     Settings         ~/.config/nightride/settings.ini
     Log              ~/.local/state/nightride/radio.log
     Recently played  ~/.local/state/nightride/history.json
@@ -280,6 +281,11 @@ A key does nothing
   The terminal may use it for something of its own, like F10 or Esc. Unbind it
   in the terminal's settings, or use the menus.
 
+Alt keys and F keys on macOS
+  Terminal and iTerm2 send Alt keys only with Option set to work as Meta (in
+  Terminal: Settings > Profiles > Keyboard > Use Option as Meta key). F keys
+  may need the fn key held down. Esc and the mouse work without either.
+
 NO AUDIO OUTPUT
   VLC is playing but can't reach the sound system, for example when PipeWire
   is stuck. The player starts itself again to reach it, after 2, 5 and 10
@@ -288,9 +294,13 @@ NO AUDIO OUTPUT
     systemctl --user restart pipewire pipewire-pulse wireplumber
   This warning only works on Linux for now.
 
+The player could not start on macOS
+  It needs VLC in the Applications folder, as /Applications/VLC.app.
+
 The VU meter says it needs something
   On Linux, it needs parec and pactl, which come with PulseAudio and PipeWire
-  (package pulseaudio-utils on Debian and Ubuntu).
+  (package pulseaudio-utils on Debian and Ubuntu). On macOS, it doesn't work
+  yet, and says "Not available on macOS". Turn it off with V.
 
 Clicks select text in cmd.exe
   The player turns off QuickEdit while it runs, so clicks reach it. If they

@@ -15,6 +15,7 @@ This is an unofficial player, not made by Nightride FM. The music and the song i
 - Seven colour themes, from synthwave neon to a green CRT monitor
 - Works with the keyboard and the mouse
 - Linux and Windows, as stand-alone programs that need nothing else installed
+- macOS, installed with uv
 
 ## Install
 
@@ -58,6 +59,28 @@ Or install it with [uv](https://docs.astral.sh/uv/), which keeps it up to date w
 
        nightride
 
+### macOS
+
+There is no stand-alone program for macOS yet. Install the player with [uv](https://docs.astral.sh/uv/) instead:
+
+1. Install [VLC](https://www.videolan.org/vlc/) in the Applications folder, from its website or with Homebrew:
+
+       brew install --cask vlc
+
+2. Install uv, if you don't have it:
+
+       brew install uv
+
+3. Install the player as the `nightride` command:
+
+       uv tool install git+https://github.com/matiasraisanen/nightride
+
+4. Run it from any terminal:
+
+       nightride
+
+The VU meter doesn't work on macOS yet. Nobody has tried the player on a real Mac: GitHub tests it on a macOS machine of its own for each change, but only by playing a station without sound and starting the interface. Please [open an issue](https://github.com/matiasraisanen/nightride/issues) if something doesn't work.
+
 ### From source
 
 To change the code, clone the repository and install it from the project folder with `--editable`. The command then runs the code in that folder, so changes show up without reinstalling:
@@ -98,6 +121,8 @@ GitHub builds both ([.github/workflows/build.yml](./.github/workflows/build.yml)
 
 - **For a release:** set the version in `pyproject.toml` and `VERSION` in `radio.py`, then publish a release whose tag is that version, like `v2.0.0`. The build attaches `nightride-setup.exe` and `nightride-linux-x86_64` to the release.
 - **To try a build:** pull requests are built, and *Actions* → *Build* → *Run workflow* builds any branch. The files are a download on the run.
+
+It also installs the player with uv on macOS, and tries it there. There is no macOS build yet.
 
 The icon is [windows/nightride.svg](./windows/nightride.svg), and [windows/nightride-alt.svg](./windows/nightride-alt.svg) is a spare in other colours. After changing the icon, `python windows/make_icon.py` (with `cairosvg` and `pillow` installed) makes `windows/nightride.ico` again.
 

@@ -5,6 +5,8 @@
 # - Publishing a release on GitHub attaches them to the release.
 # - Pull requests and running it by hand (Actions > Build > Run workflow) keep them as a download
 #   on the run, for trying a build without a release.
+# There is no macOS build yet. The macos job only checks that the player works there when installed
+# with uv, and uploads nothing.
 name: Build
 
 on:
@@ -72,6 +74,30 @@ jobs:
           name: nightride-linux
           path: dist/nightride-linux-x86_64
           if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      # python-vlc finds VLC in /Applications/VLC.app, where the cask puts it
+      - name: Install VLC
+        run: brew install --cask vlc
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      # Like "uv tool install git+https://github.com/matiasraisanen/nightride", but this branch's code
+      - name: Install the player
+        run: uv tool install .
+
+      - name: Try a stream
+        run: '"$(uv tool dir --bin)/nightride" --test-stream chillsynth --no-sound'
+
+      # Starts the interface for a few seconds, and fails if it crashes or logs an error
+      - name: Try the interface
+        run: python3 .github/try_interface.py "$(uv tool dir --bin)/nightride" ~/.local/state/nightride/radio.log "Not available on macOS"
 
   release:
     if: github.event_name == 'release'
