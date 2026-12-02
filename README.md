@@ -73,6 +73,15 @@ To update on Windows and Linux, choose *Help* → *Check for updates* in the pla
 
 Start it and look around: **F10** opens the menus, and **F1** shows the keys. The rest is in the [user manual](./MANUAL.txt), also in the player under *Help* → *User manual*.
 
+## Settings and log
+
+| | Linux and macOS | Windows |
+|---|---|---|
+| Settings | `~/.config/nightride/settings.ini` | `%APPDATA%\nightride\settings.ini` |
+| Log | `~/.local/state/nightride/radio.log` | `%APPDATA%\nightride\radio.log` |
+
+Most settings can be changed in the player, under *Options* → *Settings*. The file has the rest, each with a comment. If something goes wrong, the log says why.
+
 ## Development
 
 <details>
