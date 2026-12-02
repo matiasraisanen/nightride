@@ -95,9 +95,28 @@ jobs:
       - name: Try a stream
         run: '"$(uv tool dir --bin)/nightride" --test-stream chillsynth --no-sound'
 
+      # The VU meter records the player's own sound, which macOS allows only after asking, and
+      # nobody answers on the runner. Allow it ahead for the runner's agent, which macOS holds
+      # responsible for the processes it starts.
+      - name: Allow recording audio
+        run: |
+          db="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
+          sqlite3 "$db" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, flags, last_modified) VALUES ('kTCCServiceAudioCapture', '/opt/hca/hosted-compute-agent', 1, 2, 4, 1, 0, strftime('%s', 'now'))" || { sqlite3 "$db" ".schema access"; exit 1; }
+
+      # Plays a station on the runner's sound device, and checks that the VU meter shows it
+      - name: Try the VU meter
+        run: |
+          system_profiler SPAudioDataType
+          "$(uv tool dir --bin)/nightride" --test-stream chillsynth --test-meter --debug || {
+            cat ~/.local/state/nightride/radio.log
+            log show --last 2m --predicate 'subsystem == "com.apple.TCC"' --style compact | grep -i -B2 -A8 audio | tail -120
+            exit 1
+          }
+          cat ~/.local/state/nightride/radio.log
+
       # Starts the interface for a few seconds, and fails if it crashes or logs an error
       - name: Try the interface
-        run: python3 .github/try_interface.py "$(uv tool dir --bin)/nightride" ~/.local/state/nightride/radio.log "Not available on macOS"
+        run: python3 .github/try_interface.py "$(uv tool dir --bin)/nightride" ~/.local/state/nightride/radio.log "Volume"
 
   release:
     if: github.event_name == 'release'

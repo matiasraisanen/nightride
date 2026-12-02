@@ -41,4 +41,5 @@ py-modules = [
     "settings",
     "updates",
     "win_audio",
+    "mac_audio",
 ]

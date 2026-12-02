@@ -63,7 +63,9 @@ uv tool install git+https://github.com/matiasraisanen/nightride
 
 Then run `nightride` in any terminal.
 
-The VU meter doesn't work on macOS yet. The player is tested on GitHub's macOS machines, not on a real Mac, so please [open an issue](https://github.com/matiasraisanen/nightride/issues) if something doesn't work.
+The VU meter needs macOS 14.2 or newer. To measure the music, it records the player's own sound, and nothing is saved or sent anywhere. macOS asks about this the first time, and the question names your terminal app, as the player runs inside it. If you say no, the player runs without the meter. With the meter off (V), nothing is recorded.
+
+The player is tested on GitHub's macOS machines, not on a real Mac, so please [open an issue](https://github.com/matiasraisanen/nightride/issues) if something doesn't work.
 
 </details>
 
