@@ -81,6 +81,7 @@ Start it and look around: **F10** opens the menus, and **F1** shows the keys. Th
 |---|---|---|
 | Settings | `~/.config/nightride/settings.ini` | `%APPDATA%\nightride\settings.ini` |
 | Log | `~/.local/state/nightride/radio.log` | `%APPDATA%\nightride\radio.log` |
+| VLC's messages | `~/.local/state/nightride/vlc.log` | `%APPDATA%\nightride\vlc.log` |
 
 The everyday settings are in the player, in the *Options* and *Theme* menus. The file has the rest, with comments, and the manual lists them all. If something goes wrong, the log says why.
 

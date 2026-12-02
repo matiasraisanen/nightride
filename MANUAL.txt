@@ -250,11 +250,13 @@ Help > Stream info shows how the stream is doing. It updates while it is open.
   Linux and macOS
     Settings         ~/.config/nightride/settings.ini
     Log              ~/.local/state/nightride/radio.log
+    VLC's messages   ~/.local/state/nightride/vlc.log
     Recently played  ~/.local/state/nightride/recently-played.json
 
   Windows
     Settings         %APPDATA%\nightride\settings.ini
     Log              %APPDATA%\nightride\radio.log
+    VLC's messages   %APPDATA%\nightride\vlc.log
     Recently played  %APPDATA%\nightride\recently-played.json
 
 Most settings can be changed in the player, but settings.ini can also be

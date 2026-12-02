@@ -30,6 +30,14 @@ TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 _handlers = {}
 
 
+def describe(error):
+    # An error for a log line. Its type is there too, as a message alone can say little: a
+    # KeyError's is just the key. A server's own words come after, if the error has them.
+    text = f"{type(error).__name__}: {error}" if str(error) else type(error).__name__
+    answer = getattr(error, "answer", None)
+    return f"{text} ({answer})" if answer else text
+
+
 class Logger:
     def __init__(
         self,

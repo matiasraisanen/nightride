@@ -42,6 +42,8 @@ VLC_PLUGINS=(
     audio_output/libalsa_plugin.so
     audio_output/libadummy_plugin.so
     logger/libconsole_logger_plugin.so
+    # Writes VLC's errors to vlc.log, which the player copies to its own log
+    logger/libfile_logger_plugin.so
 )
 
 ### Version ###

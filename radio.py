@@ -20,6 +20,21 @@ def pause_before_closing():
         input("Press Enter to close")
 
 
+def log_crash(what, error):
+    # Writes an error that ends the player to the log, if the log can be written at all
+    try:
+        from logger import Logger
+        from paths import LOG_FILE
+
+        log = Logger(module_name="radio", filehandler=True, log_file=LOG_FILE).log
+        if isinstance(error, SystemExit):
+            log.error(f"{what}: {error}")
+        else:
+            log.error(what, exc_info=error)
+    except Exception:
+        pass
+
+
 try:
     import blessed
 
@@ -36,6 +51,7 @@ except (Exception, SystemExit) as e:
     # user's folders may not be writable
     if not isinstance(e, SystemExit):
         traceback.print_exc()
+    log_crash("The player could not start", e)
     print("\nThe player could not start.")
     pause_before_closing()
     raise
@@ -886,8 +902,8 @@ class RadioInterface:
         except KeyboardInterrupt:
             # Ctrl-C quits like Alt-X
             pass
-        except Exception as e:
-            self.logger.log.exception(e)
+        except Exception:
+            # main() logs it
             self.api.audioPlayer.shutdown()
             raise
         finally:
@@ -2960,7 +2976,8 @@ def main():
         if not interface.run_after_exit():
             pause_before_closing()
             sys.exit(1)
-    except Exception:
+    except Exception as e:
+        log_crash("The player crashed", e)
         traceback.print_exc()
         print(f"\nThe player crashed. The log is in {LOG_FILE}")
         pause_before_closing()
