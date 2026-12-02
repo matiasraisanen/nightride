@@ -250,12 +250,12 @@ Help > Stream info shows how the stream is doing. It updates while it is open.
   Linux and macOS
     Settings         ~/.config/nightride/settings.ini
     Log              ~/.local/state/nightride/radio.log
-    Recently played  ~/.local/state/nightride/history.json
+    Recently played  ~/.local/state/nightride/last-played.json
 
   Windows
     Settings         %APPDATA%\nightride\settings.ini
     Log              %APPDATA%\nightride\radio.log
-    Recently played  %APPDATA%\nightride\history.json
+    Recently played  %APPDATA%\nightride\last-played.json
 
 Most settings can be changed in the player, but settings.ini can also be
 edited by hand while the player is closed:
