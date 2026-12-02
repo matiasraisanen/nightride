@@ -21,6 +21,8 @@ def user_dir(kind):
 # Settings and the log are kept per user, so the player can be installed as a command
 SETTINGS_FILE = os.path.join(user_dir("config"), "settings.ini")
 LOG_FILE = os.path.join(user_dir("state"), "radio.log")
+# VLC writes its own messages here. The player copies them to the log.
+VLC_LOG_FILE = os.path.join(user_dir("state"), "vlc.log")
 # Recently played songs, kept across restarts
 HISTORY_FILE = os.path.join(user_dir("state"), "recently-played.json")
 # Its name up to version 2.1.0. Renamed to the new one when found.

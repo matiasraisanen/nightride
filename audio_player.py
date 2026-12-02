@@ -1,13 +1,14 @@
 import logging
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
 import time
 import audio_streams
-from logger import Logger
-from paths import LOG_FILE, VLC_DIR, VLC_LIB_NAME
+from logger import Logger, describe
+from paths import LOG_FILE, VLC_DIR, VLC_LIB_NAME, VLC_LOG_FILE
 
 if VLC_DIR:
     # Use the VLC that comes with the Windows or Linux build. This must be set up before python-vlc
@@ -36,6 +37,18 @@ LAG_SETTLE_SECONDS = 4
 LAG_TIMEOUT_SECONDS = 20
 # A measurement outside this is wrong
 MAX_LAG_SECONDS = 60
+# VLC's events say that a stream failed, not why. Its own messages do, so VLC writes them to a
+# file and the player copies them to the log. At most this much is read at a time.
+VLC_LOG_READ_BYTES = 64 * 1024
+# Past this size the file is emptied, as a stream that fails for days keeps adding to it
+VLC_LOG_MAX_BYTES = 1024 * 1024
+# These say nothing new: two follow every failure, and the last comes whenever a stream is closed,
+# also when the user changes the station
+VLC_LOG_SKIP = (
+    "main error: Your input can't be opened",
+    "main error: VLC is unable to open the MRL",
+    "http error: local stream 1 error: Cancellation",
+)
 # Standard MP3 bitrates, in kbit/s. VLC's measured rate is rounded to the nearest one.
 MP3_BITRATES = [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
 
@@ -92,6 +105,11 @@ class AudioPlayer:
         self.stopped = threading.Event()
         # The last error from the worker thread's checks, so a repeating one is logged once
         self.check_error = None
+        # Why the audio output couldn't be checked, so a repeating problem is logged once
+        self.output_check_problem = None
+        # How far VLC's own log has been copied, and its last line, so repeats are left out
+        self.vlc_log_position = 0
+        self.vlc_log_last = None
         self.logger = Logger(
             module_name=__name__,
             log_file=logfile,
@@ -102,7 +120,9 @@ class AudioPlayer:
         try:
             # The sound server remembers a volume for each media role, and gives it to new streams.
             # VLC's default role is shared with every video player, so ours is music.
-            self.instance = Instance("--input-repeat=-1", "-q", "--role=music", *vlc_args)
+            self.instance = Instance(
+                "--input-repeat=-1", "-q", "--role=music", *self.vlc_log_args(loglevel), *vlc_args
+            )
             if self.instance is None:
                 # python-vlc gives None instead of raising
                 raise RuntimeError("VLC could not start. Its plugins may be missing or broken.")
@@ -117,6 +137,46 @@ class AudioPlayer:
             # Without VLC there is nothing to play, so the player can't go on
             self.logger.log.exception("Could not set up VLC")
             raise
+
+    def vlc_log_args(self, loglevel):
+        # Makes VLC write its errors to a file, and its warnings too with --debug. The file is
+        # emptied first, so it holds this run only.
+        try:
+            open(VLC_LOG_FILE, "w").close()
+        except OSError as e:
+            self.logger.log.warning(f"VLC's own messages won't be logged: {describe(e)}")
+            return ()
+        verbose = 1 if loglevel <= logging.DEBUG else 0
+        return ("--file-logging", f"--logfile={VLC_LOG_FILE}", "--logmode=text", f"--log-verbose={verbose}")
+
+    def copy_vlc_log(self):
+        # Copies what VLC has written since the last time to the log
+        try:
+            with open(VLC_LOG_FILE, "rb") as file:
+                file.seek(self.vlc_log_position)
+                data = file.read(VLC_LOG_READ_BYTES)
+        except OSError:
+            return
+        # Only whole lines. VLC may be in the middle of writing the last one.
+        data = data[: data.rfind(b"\n") + 1]
+        self.vlc_log_position += len(data)
+        for line in data.decode("utf-8", "replace").splitlines():
+            line = line.strip("\ufeff \t\r")
+            if not line or line.startswith("-- logger module") or line == self.vlc_log_last:
+                continue
+            if line.startswith(VLC_LOG_SKIP):
+                continue
+            self.vlc_log_last = line
+            # Lines are like "access error: HTTP 404 error"
+            level = logging.WARNING if re.match(r"\S+ error: ", line) else logging.DEBUG
+            self.logger.log.log(level, f"VLC: {line}")
+        if not data and self.vlc_log_position > VLC_LOG_MAX_BYTES:
+            # All of it is copied. VLC adds to the end, so it carries on in the emptied file.
+            try:
+                open(VLC_LOG_FILE, "w").close()
+                self.vlc_log_position = 0
+            except OSError:
+                pass
 
     def new_player(self):
         self.player = self.instance.media_player_new()
@@ -180,6 +240,7 @@ class AudioPlayer:
                 commands = [self.commands.get(timeout=0.5)]
             except queue.Empty:
                 try:
+                    self.copy_vlc_log()
                     self.check_reconnect()
                     if time.time() - self.output_checked > 1:
                         self.output_checked = time.time()
@@ -348,9 +409,13 @@ class AudioPlayer:
             return
         try:
             found = audio_streams.find_own_stream() is not None
-        except (OSError, subprocess.SubprocessError, ValueError):
-            # Can't tell
+        except (OSError, subprocess.SubprocessError, ValueError) as e:
+            # Can't tell. Said once, as a missing output goes unnoticed meanwhile.
+            if describe(e) != self.output_check_problem:
+                self.output_check_problem = describe(e)
+                self.logger.log.warning(f"Could not check the audio output: {describe(e)}")
             return
+        self.output_check_problem = None
         stats = MediaStats()
         self.media.get_stats(stats)
         losing = self.lost_before is not None and stats.lost_abuffers > self.lost_before

@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 import audio_streams
-from logger import Logger
+from logger import Logger, describe
 from paths import LOG_FILE
 
 if sys.platform == "win32":
@@ -178,6 +178,7 @@ class LevelMeter:
 
     def run_windows(self):
         win_audio.init_thread()
+        last_problem = None
         while True:
             session = self.find_session() if self.enabled else None
             if session is None:
@@ -185,8 +186,12 @@ class LevelMeter:
                 continue
             try:
                 self.meter_session(session)
+                last_problem = None
             except Exception as e:
-                self.logger.log.error(f"VU meter failed: {e}")
+                # Tried again every second, so a repeating error is logged once
+                if repr(e) != last_problem:
+                    self.logger.log.exception("VU meter failed")
+                last_problem = repr(e)
                 time.sleep(1)
 
     def find_session(self):
@@ -250,7 +255,7 @@ class LevelMeter:
                     continue
                 tap = mac_audio.Tap(process, log=lambda step: self.logger.log.debug(f"VU meter: {step}"))
             except Exception as e:
-                problem = str(e)
+                problem = describe(e)
                 if problem != last_problem:
                     self.logger.log.warning(f"VU meter: {problem}")
                 last_problem = problem

@@ -9,7 +9,7 @@ import urllib3
 import time
 import threading
 import settings
-from logger import Logger
+from logger import Logger, describe
 from paths import HISTORY_FILE, LOG_FILE, OLD_HISTORY_FILE
 
 from audio_player import AudioPlayer
@@ -112,6 +112,28 @@ def parse_pdt(text):
     raise ValueError(f"unknown time {text!r}")
 
 
+# What a network or a server causes. Other errors are bugs, and are logged with where they happened.
+NETWORK_ERRORS = (urllib3.exceptions.HTTPError, OSError, RuntimeError)
+# How much of a server's error answer goes to the log
+ANSWER_LENGTH = 200
+
+
+class HttpError(RuntimeError):
+    # A server answered with an error. answer is the start of what it said, for the log.
+    def __init__(self, response, url=None):
+        super().__init__(f"HTTP {response.status} from {url}" if url else f"HTTP {response.status}")
+        try:
+            # A response that isn't read yet has no data, so read the start of it
+            data = response.data if response.isclosed() else response.read(ANSWER_LENGTH * 4)
+            self.answer = " ".join(data.decode("utf-8", "replace").split())[:ANSWER_LENGTH] or None
+        except Exception:
+            self.answer = None
+
+
+def is_bug(error):
+    return not isinstance(error, NETWORK_ERRORS)
+
+
 def same_song(tags, song):
     # Whether a piece's tags are for song. The song info may have the artist in the title.
     def norm(text):
@@ -197,7 +219,7 @@ class NightRideAPI:
                 self.listen()
                 self.logger.log.warning("Metadata stream ended")
             except Exception as e:
-                self.logger.log.warning(f"Metadata stream failed: {e}")
+                self.logger.log.warning(f"Metadata stream failed: {describe(e)}", exc_info=is_bug(e))
             if self.connected:
                 # It was working, so start the retry delays from the beginning
                 attempts = 0
@@ -219,7 +241,7 @@ class NightRideAPI:
         )
         try:
             if response.status != 200:
-                raise RuntimeError(f"HTTP {response.status}")
+                raise HttpError(response)
             for event in sseclient.SSEClient(response).events():
                 self.logger.log.debug(f"SSE event received: {event.data}")
                 self.check_break()
@@ -233,7 +255,7 @@ class NightRideAPI:
                     self.handle_event(event.data)
                 except (ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
                     # One odd event shouldn't stop the updates
-                    self.logger.log.warning(f"Skipping metadata event {event.data!r}: {e}")
+                    self.logger.log.warning(f"Skipping metadata event {event.data!r}: {describe(e)}")
         finally:
             response.release_conn()
 
@@ -321,7 +343,7 @@ class NightRideAPI:
                     # The song's first pieces are listed and none had its tags. It's not going to show up.
                     break
             except Exception as e:
-                self.logger.log.debug(f"Could not read the tags in the HLS stream of {station}: {e}")
+                self.logger.log.debug(f"Could not read the tags in the HLS stream of {station}: {describe(e)}")
             time.sleep(SPOTIFY_POLL_SECONDS)
         self.logger.log.debug(f"Didn't find {station}: {song['artist']} - {song['song']} in the HLS stream")
 
@@ -342,7 +364,7 @@ class NightRideAPI:
     def fetch(self, url, headers=None):
         response = self.tag_http.request("GET", url, headers=headers or {})
         if response.status not in (200, 206):
-            raise RuntimeError(f"HTTP {response.status} from {url}")
+            raise HttpError(response, url)
         return response.data
 
 
@@ -358,7 +380,9 @@ class NightRideAPI:
         try:
             gap = self.read_gap(station, start_time)
         except Exception as e:
-            self.logger.log.warning(f"Could not measure when songs start in the audio stream: {e}")
+            self.logger.log.warning(
+                f"Could not measure when songs start in the audio stream: {describe(e)}", exc_info=is_bug(e)
+            )
             self.gap_next = time.monotonic() + GAP_RETRY_SECONDS
             return
         finally:
@@ -397,7 +421,7 @@ class NightRideAPI:
         connected = time.time()
         try:
             if response.status != 200:
-                raise RuntimeError(f"HTTP {response.status}")
+                raise HttpError(response)
             metaint = int(response.headers["icy-metaint"])
             if not 0 < metaint <= MAX_METAINT:
                 raise RuntimeError(f"the stream says its song titles are {metaint} bytes apart, which can't be right")
@@ -460,11 +484,12 @@ class NightRideAPI:
         try:
             response = http.request("GET", f"{self.audio_base_url}/{station}.mp3", preload_content=False)
             # Only the headers are needed, so the audio after them isn't read
+            error = HttpError(response) if response.status != 200 else None
             response.close()
-            if response.status != 200:
-                raise RuntimeError(f"HTTP {response.status}")
+            if error:
+                raise error
         except Exception as e:
-            self.logger.log.warning(f"Could not check the stream format of {station}: {e}")
+            self.logger.log.warning(f"Could not check the stream format of {station}: {describe(e)}", exc_info=is_bug(e))
             self.stream_format[station] = {"error": str(e)}
             return
         headers = response.headers
