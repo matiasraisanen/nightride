@@ -363,6 +363,7 @@ STATUS_HINTS = {
     "search": [("←→↑↓", "Move"), ("B S Y G", "Open site"), ("Enter", "Open"), ("Esc", "Cancel")],
     "about": [("Enter", "Close")],
     "update": [("←→", "Button"), ("Enter", "Select"), ("Esc", "Close")],
+    "update_download": [("Enter", "Cancel"), ("Esc", "Cancel")],
     "stream_info": [("↑↓", "Scroll"), ("Enter", "Close")],
     "help": [("↑↓", "Scroll"), ("Enter", "Close")],
     "exit": [("←→", "Move"), ("Enter", "Select"), ("Y", "Yes"), ("N", "No"), ("Esc", "Cancel")],
@@ -561,12 +562,16 @@ def describe_notifications(kinds):
     return f"{len(kinds & ALL_NOTIFICATIONS)} of {len(ALL_NOTIFICATIONS)}..."
 
 
+# How long the Check for updates dialog ignores Enter after its buttons change
+UPDATE_KEY_PAUSE_SECONDS = 0.5
+
+
 def update_instructions():
-    # How to update this copy of the player, for the Check for updates dialog
+    # How to update a copy of the player that can't update itself, for the Check for updates dialog
     if getattr(sys, "frozen", False):
         name = "nightride-setup.exe" if sys.platform == "win32" else "nightride-linux-x86_64"
-        return ["Open its page, and download", f"{name} there."]
-    return ["Installed with uv? Update with", "uv tool upgrade nightride"]
+        return ["Open browser to download", name]
+    return ["With uv, run:", "uv tool upgrade nightride"]
 
 
 def open_url(url):
@@ -821,12 +826,18 @@ class RadioInterface:
         # Stream info dialog: the first row shown, and how many fit
         self.info_scroll = 0
         self.info_height = 1
-        # Check for updates dialog: how the check went ("checking", "newer", "current" or "error",
-        # with the details), whether "Open page" has focus, and which check is the latest, so an
-        # older one that finishes late is ignored
+        # Check for updates dialog: how the check or the update is going ("checking", "newer",
+        # "current", "error", "downloading" or "ready", with the details), which button has focus,
+        # and which check or download is the latest, so an older one that finishes late is ignored
         self.update_check = {"state": "checking"}
-        self.update_open = True
+        self.update_button = 0
         self.update_token = 0
+        # When the dialog's buttons last changed. Enter is ignored for a moment after, so a key
+        # meant for the old buttons can't press a new one.
+        self.update_changed_at = 0.0
+        # What to do after the player has shut down, to finish an update: (what it is for the
+        # log and messages, the function). None if nothing.
+        self.after_exit = None
         # A newer version found at startup, shown once no other dialog or menu is open. None if not.
         self.update_found = None
 
@@ -1271,15 +1282,35 @@ class RadioInterface:
         elif key in ENTER_KEYS + ("KEY_ESCAPE", " "):
             self.mode = "main"
 
+    def update_buttons(self):
+        # The buttons of the Check for updates dialog: (label, what it does, whether it is red).
+        # Nothing is downloaded or installed before the user chooses so here.
+        check = self.update_check
+        state = check["state"]
+        if state == "newer":
+            buttons = [(" Open browser ", self.open_release_page, False), ("    Close     ", self.close_update_dialog, True)]
+            if check.get("download"):
+                buttons.insert(0, ("    Update    ", self.start_update, False))
+            return buttons
+        if state == "downloading":
+            return [("    Cancel    ", self.close_update_dialog, True)]
+        if state == "ready":
+            label = " Install now  " if check["kind"] == "windows" else "   Restart    "
+            return [(label, self.finish_update, False), ("    Later     ", self.update_later, True)]
+        return [("   OK   ", self.close_update_dialog, False)]
+
     def update_dialog_key(self, key):
-        # "Open page" and "Close" when there is a newer version, otherwise just OK
-        newer = self.update_check["state"] == "newer"
-        if newer and key in ("KEY_LEFT", "KEY_RIGHT", "KEY_TAB", "KEY_BTAB"):
-            self.update_open = not self.update_open
-        elif key in ENTER_KEYS + (" ",) and newer and self.update_open:
-            self.open_release_page()
-        elif key in ENTER_KEYS + ("KEY_ESCAPE", " "):
-            self.mode = "main"
+        buttons = self.update_buttons()
+        focus = min(self.update_button, len(buttons) - 1)
+        if key in ("KEY_LEFT", "KEY_BTAB"):
+            self.update_button = (focus - 1) % len(buttons)
+        elif key in ("KEY_RIGHT", "KEY_TAB"):
+            self.update_button = (focus + 1) % len(buttons)
+        elif key in ENTER_KEYS + (" ",):
+            if time.time() - self.update_changed_at >= UPDATE_KEY_PAUSE_SECONDS:
+                buttons[focus][1]()
+        elif key == "KEY_ESCAPE":
+            self.close_update_dialog()
 
     def notifications_dialog_key(self, key):
         # A tick box for each kind, then OK and Cancel on one row
@@ -1394,7 +1425,8 @@ class RadioInterface:
         # startup, shows the dialog only if there is a newer version.
         if not quiet:
             self.mode = "update"
-            self.update_open = True
+            self.update_button = 0
+            self.update_changed_at = time.time()
             self.update_check = {"state": "checking"}
         self.update_token += 1
         thread = threading.Thread(target=self.run_update_check, args=(self.update_token, quiet), daemon=True)
@@ -1405,15 +1437,18 @@ class RadioInterface:
         if self.update_found and self.mode == "main":
             self.update_check = self.update_found
             self.update_found = None
-            self.update_open = True
+            self.update_button = 0
+            self.update_changed_at = time.time()
             self.mode = "update"
 
     def run_update_check(self, token, quiet=False):
         try:
-            version, url = updates.latest_release(VERSION)
+            version, url, downloads = updates.latest_release(VERSION)
             if updates.is_newer(version, VERSION):
                 self.logger.log.info(f"Version {version} is out, this is {VERSION}: {url}")
-                result = {"state": "newer", "version": version, "url": url}
+                # The file the player can install itself, if this copy is a stand-alone build
+                download = updates.find_download(downloads)
+                result = {"state": "newer", "version": version, "url": url, "download": download}
             else:
                 self.logger.log.info(f"No newer version: the newest release is {version}, this is {VERSION}")
                 result = {"state": "current"}
@@ -1429,8 +1464,134 @@ class RadioInterface:
             return
         if not quiet:
             self.update_check = result
+            self.update_button = 0
+            self.update_changed_at = time.time()
         elif result["state"] == "newer":
             self.update_found = result
+
+    def close_update_dialog(self):
+        # Closing the dialog during a download cancels it
+        if self.update_check["state"] == "downloading":
+            self.update_token += 1
+            self.notify("Update cancelled")
+        self.mode = "main"
+
+    def update_later(self):
+        # Later, after the download: the update happens when the player closes, so the next start
+        # is the new version. On Linux the new program replaces this one. On Windows the installer
+        # runs, without starting the player again.
+        check = self.update_check
+        version = check["version"]
+        if check["kind"] == "windows":
+            installer = check["installer"]
+            self.after_exit = (
+                f"start the installer of version {version}",
+                lambda: updates.run_installer(installer, relaunch=False),
+            )
+        else:
+            new = check["new"]
+            self.after_exit = (f"put version {version} in place", lambda: updates.replace_program(new))
+        self.notify(f"v{version} installs on exit")
+        self.mode = "main"
+
+    def start_update(self):
+        # The Update button: downloads the newer version on another thread, with the dialog
+        # showing how far it is
+        check = self.update_check
+        self.update_token += 1
+        progress = {
+            "state": "downloading",
+            "version": check["version"],
+            "done": 0,
+            "size": check["download"]["size"],
+        }
+        self.update_check = progress
+        self.update_button = 0
+        self.update_changed_at = time.time()
+        thread = threading.Thread(
+            target=self.run_update, args=(self.update_token, check["download"], progress), daemon=True
+        )
+        thread.start()
+
+    def run_update(self, token, download, progress):
+        version = progress["version"]
+        kind = updates.install_kind()
+
+        def cancelled():
+            # Also when the dialog was left some other way, like a click on the menu bar
+            return token != self.update_token or self.mode != "update"
+
+        def downloaded(done):
+            progress["done"] = done
+
+        self.logger.log.info(f"Downloading version {version}: {download['url']}")
+        try:
+            if kind == "windows":
+                installer = updates.download_installer(download, VERSION, downloaded, cancelled)
+                result = {"state": "ready", "kind": kind, "version": version, "installer": installer}
+                self.logger.log.info(f"Downloaded the installer of version {version}: {installer}")
+            else:
+                new = updates.download_linux(download, version, VERSION, downloaded, cancelled)
+                result = {"state": "ready", "kind": kind, "version": version, "new": new}
+                self.logger.log.info(f"Downloaded version {version}: {new}")
+        except updates.UpdateCancelled:
+            self.logger.log.info("The update was cancelled")
+            return
+        except updates.UpdateError as e:
+            cause = f" ({e.__cause__!r})" if e.__cause__ else ""
+            self.logger.log.warning(f"Could not update: {e}{cause}")
+            result = {"state": "error", "error": str(e)}
+        except Exception:
+            self.logger.log.exception("Could not update")
+            result = {"state": "error", "error": "Something went wrong, see the log"}
+        if token != self.update_token:
+            return
+        if self.mode != "update":
+            # Left the dialog at the last moment. Nothing was changed, so say why nothing happens.
+            if result["state"] == "ready" and kind == "linux":
+                updates.remove_file(result["new"])
+            self.notify("Update cancelled")
+            return
+        self.update_check = result
+        self.update_button = 0
+        self.update_changed_at = time.time()
+
+    def finish_update(self):
+        # Restart (Linux) or Install now (Windows): closes the player, and the rest happens after it
+        # has shut down, in run_after_exit()
+        check = self.update_check
+        version = check["version"]
+        if check["kind"] == "windows":
+            installer = check["installer"]
+            if not os.path.isfile(installer):
+                self.logger.log.warning(f"The installer is gone: {installer}")
+                self.update_check = {"state": "error", "error": "The download is gone. Try again."}
+                self.update_changed_at = time.time()
+                return
+            self.after_exit = (f"start the installer of version {version}", lambda: updates.run_installer(installer))
+        else:
+            new = check["new"]
+
+            def replace_and_restart():
+                updates.replace_program(new)
+                updates.restart()
+
+            self.after_exit = (f"restart as version {version}", replace_and_restart)
+        self.quit()
+
+    def run_after_exit(self):
+        # Finishes an update once the player has shut down. Returns False if it didn't work.
+        if not self.after_exit:
+            return True
+        what, action = self.after_exit
+        self.logger.log.info(f"After closing: {what}")
+        try:
+            action()
+        except Exception:
+            self.logger.log.exception(f"Could not {what}")
+            print(f"Could not {what}. The player is as it was. The log is in {LOG_FILE}")
+            return False
+        return True
 
     def open_release_page(self):
         url = self.update_check["url"]
@@ -1975,7 +2136,9 @@ class RadioInterface:
         self.fill(y, 0, 1, self.cols, "menu")
         x = 1
         hints = self.mode
-        if self.mode == "update" and self.update_check["state"] != "newer":
+        if self.mode == "update" and self.update_check["state"] == "downloading":
+            hints = "update_download"
+        elif self.mode == "update" and len(self.update_buttons()) == 1:
             # Just the OK button
             hints = "about"
         if self.mode == "settings" and self.settings_field == SETTINGS_NOTIFY:
@@ -2384,34 +2547,65 @@ class RadioInterface:
         check = self.update_check
         state = check["state"]
         if state == "checking":
-            lines = [("Asking GitHub for the newest version...", "dialog")]
+            lines = [("Checking GitHub...", "dialog")]
         elif state == "error":
-            lines = [(check["error"], "error"), None, (f"This is version {VERSION}.", "dialog")]
+            lines = [(check["error"], "error"), None, (f"Still on v{VERSION}.", "dialog")]
         elif state == "current":
-            lines = [("You have the newest version,", "dialog"), (VERSION, "dialog_value")]
+            lines = [("Up to date!", "dialog"), (f"v{VERSION}", "dialog_value")]
         else:
-            lines = [(f"Version {check['version']} is out!", "dialog_value"), (f"This is {VERSION}.", "dialog"), None]
-            lines += [(line, "dialog") for line in update_instructions()]
-        w = max(44, max(len(line[0]) for line in lines if line) + 6)
+            # The new version stands out. A line can be several (text, style) parts.
+            lines = [
+                ("New update available!", "dialog_value"),
+                [(f"v{VERSION} -> ", "dialog"), (f"v{check['version']}", "dialog_value")],
+            ]
+            if not check.get("download"):
+                # No Update button, so say how
+                lines += [None] + [(line, "dialog") for line in update_instructions()]
+        if state == "downloading":
+            part = min(1.0, check["done"] / check["size"])
+            filled = int(part * 30)
+            lines = [
+                (f"Downloading v{check['version']}...", "dialog"),
+                None,
+                ("█" * filled + "░" * (30 - filled) + f" {int(part * 100):3}%", "dialog_value"),
+            ]
+        elif state == "ready" and check["kind"] == "windows":
+            lines = [
+                (f"v{check['version']} downloaded!", "dialog_value"),
+                None,
+                ("Install now: close, update, restart.", "dialog"),
+                ("Later: install on next start.", "dialog"),
+            ]
+        elif state == "ready":
+            lines = [
+                (f"v{check['version']} downloaded!", "dialog_value"),
+                None,
+                ("Restart: use it now.", "dialog"),
+                ("Later: install on next start.", "dialog"),
+            ]
+        # Every line as a list of parts
+        lines = [[line] if isinstance(line, tuple) else line for line in lines]
+        widths = [sum(len(text) for text, _ in line) if line else 0 for line in lines]
+        buttons = self.update_buttons()
+        # Three columns between buttons, and one more for each button's shadow
+        buttons_width = sum(len(label) + 4 for label, _, _ in buttons) - 4
+        w = max(44, max(widths) + 6, buttons_width + 6)
         h = len(lines) + 7
         top = 1 + (self.rows - 2 - (h + 1)) // 2
         left = (self.cols - (w + 2)) // 2
         self.window(top, left, h, w, "dialog", "dialog_border", "Check for updates")
         for row, line in enumerate(lines):
-            if line:
-                text, style = line
-                self.put(top + 2 + row, left + (w - len(text)) // 2, text, style)
+            x = left + (w - widths[row]) // 2
+            for text, style in line or []:
+                self.put(top + 2 + row, x, text, style)
+                x += len(text)
 
         buttons_y = top + h - 3
-        if state == "newer":
-            self.button(
-                buttons_y, left + w // 2 - 15, " Open page  ", self.update_open, action=self.open_release_page
-            )
-            self.button(
-                buttons_y, left + w // 2 + 3, "   Close    ", not self.update_open, cancel=True, action=self.close_dialog
-            )
-        else:
-            self.button(buttons_y, left + (w - 8) // 2, "   OK   ", True, action=self.close_dialog)
+        x = left + (w - buttons_width) // 2
+        focus = min(self.update_button, len(buttons) - 1)
+        for index, (label, action, cancel) in enumerate(buttons):
+            self.button(buttons_y, x, label, index == focus, cancel=cancel, action=action)
+            x += len(label) + 4
 
     def stream_info(self):
         # The rows of Help > Stream info: (label, value, style of the value)
@@ -2574,7 +2768,13 @@ def main():
     try:
         if args.test_stream:
             sys.exit(0 if test_stream(args.test_stream, sound=not args.no_sound) else 1)
-        RadioInterface(loglevel=logging.DEBUG if args.debug else logging.INFO)
+        # What an earlier update left behind
+        updates.clean_up()
+        interface = RadioInterface(loglevel=logging.DEBUG if args.debug else logging.INFO)
+        # The user chose to restart into, or install, a newer version
+        if not interface.run_after_exit():
+            pause_before_closing()
+            sys.exit(1)
     except Exception:
         traceback.print_exc()
         print(f"\nThe player crashed. The log is in {LOG_FILE}")

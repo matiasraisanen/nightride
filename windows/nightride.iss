@@ -49,3 +49,12 @@ Name: "{autodesktop}\Nightride player"; Filename: "{app}\nightride.exe"; Tasks: 
 
 [Run]
 Filename: "{app}\nightride.exe"; Description: "{cm:LaunchProgram,Nightride player}"; Flags: nowait postinstall skipifsilent
+; The player updating itself (run_installer in updates.py) runs this installer silently with
+; /RELAUNCH=1, and is started again here
+Filename: "{app}\nightride.exe"; Flags: nowait skipifnotsilent runasoriginaluser; Check: WantsRelaunch
+
+[Code]
+function WantsRelaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;
