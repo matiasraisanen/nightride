@@ -27,9 +27,9 @@ def clip(text, width):
 
 
 class Screen:
-    # An off-screen copy of the terminal. Each frame is drawn into it from scratch, and then only the
-    # cells that changed since the previous frame are sent to the terminal. That keeps redrawing
-    # many times a second cheap and flicker-free.
+    # An off-screen copy of the terminal. A frame is drawn into it from scratch (begin), or on top of
+    # the previous one (patch), and then only the cells that changed since the previous frame are
+    # sent to the terminal. That keeps redrawing many times a second cheap and flicker-free.
     #
     # Each cell is (text, style name). A wide character fills its first cell, and its second cell
     # holds "" so it isn't drawn over.
@@ -83,12 +83,21 @@ class Screen:
                 row[x + 1] = ("", style)
             x += w
 
+    def patch(self, rows):
+        # Start a new frame as a copy of the one shown, to redraw only parts of these rows.
+        # Only after a whole frame has been drawn, and the terminal's size hasn't changed since.
+        self.cells = list(self.shown)
+        for y in rows:
+            self.cells[y] = list(self.shown[y])
+
     def render(self):
         # Send what changed since the last frame to the terminal
         term = self.term
         out = []
         for y, row in enumerate(self.cells):
             old = self.shown[y] if self.shown is not None else None
+            if row == old:
+                continue
             x = 0
             while x < self.width:
                 if old is not None and row[x] == old[x]:

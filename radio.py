@@ -468,8 +468,10 @@ HISTORY_SHOWN = 10
 # Formats to choose from in the settings. settings.ini can have any other strftime format.
 MIN_COLS = 50
 
-# The screen is redrawn this often
+# Keys are waited for this long at a time, and the screen is redrawn this often at most
 FRAME_SECONDS = 0.05
+# The screen is redrawn at least this often, even if nothing seems to have changed
+REDRAW_SECONDS = 1.0
 # How long to wait after Esc to tell a lone Esc from the start of a longer key sequence
 ESC_DELAY_SECONDS = 0.05
 
@@ -852,6 +854,17 @@ class RadioInterface:
             self.close_handler = on_windows_close(self.on_window_closed)
         self.term = blessed.Terminal()
         self.screen = Screen(self.term)
+        # What the last frame drawn showed (see live_values), its VU meter segments, and when it
+        # was drawn. Compared with what a new frame would show, to draw only when they differ.
+        self.drawn_values = None
+        self.drawn_meter = None
+        self.drawn_at = 0.0
+        # The VU meter's segments to draw, see meter_segments
+        self.meter = None
+        # Where the last frame has the VU meter: (row, column, width in segments). None if it has none.
+        self.meter_place = None
+        # The names of the texts that scroll in the last frame, see marquee
+        self.scrolling = []
         # The window title shown, and the terminal's own title saved to put back on exit
         self.title = None
         write_terminal(SAVE_TITLE)
@@ -917,14 +930,14 @@ class RadioInterface:
         self.draw_error = None
         try:
             while self.running:
-                self.read_keys()
+                pressed = self.read_keys()
                 self.show_found_update()
                 self.check_sync()
                 self.check_new_song()
                 self.save_last_volume()
                 self.update_title()
                 try:
-                    self.draw()
+                    self.refresh(pressed)
                 except Exception as e:
                     # A drawing bug shouldn't stop the music either. Logged once, not every frame.
                     if repr(e) != self.draw_error:
@@ -968,9 +981,11 @@ class RadioInterface:
     ### Input ###
 
     def read_keys(self):
-        # Wait up to one frame for a key, then take any others that are waiting.
+        # Wait up to one frame for a key, then take any others that are waiting. Returns whether
+        # any came.
         # Keys are named the way blessed names them ("KEY_UP", "KEY_F1"), or are the character typed.
         key = self.term.inkey(timeout=FRAME_SECONDS, esc_delay=ESC_DELAY_SECONDS)
+        pressed = bool(key)
         while key:
             # Unknown sequences have no name. They are passed on as they are and match nothing.
             name = key.name or str(key)
@@ -986,6 +1001,7 @@ class RadioInterface:
                 # One bad key shouldn't stop the music
                 self.logger.log.exception(f"Error handling key {name!r} ({str(key)!r})")
             key = self.term.inkey(timeout=0, esc_delay=ESC_DELAY_SECONDS)
+        return pressed
 
     def handle_key(self, key):
         if key in ("KEY_F12", "ALT_x"):
@@ -1983,14 +1999,18 @@ class RadioInterface:
         # it rests at the start, scrolls through, and loops. A new text starts from the beginning.
         if text_width(text) <= width:
             return text
-        now = time.time()
         if self.marquees.get(name, (None,))[0] != text:
-            self.marquees[name] = (text, now)
+            self.marquees[name] = (text, time.time())
+        self.scrolling.append(name)
         loop = text + MARQUEE_GAP
-        cycle = MARQUEE_PAUSE + len(loop) / MARQUEE_SPEED
-        elapsed = (now - self.marquees[name][1]) % cycle
-        offset = max(0, int((elapsed - MARQUEE_PAUSE) * MARQUEE_SPEED))
-        return clip((loop + loop)[offset:], width)
+        return clip((loop + loop)[self.marquee_offset(name):], width)
+
+    def marquee_offset(self, name):
+        # How many characters the scrolling text has moved from its start
+        text, started = self.marquees[name]
+        cycle = MARQUEE_PAUSE + len(text + MARQUEE_GAP) / MARQUEE_SPEED
+        elapsed = (time.time() - started) % cycle
+        return max(0, int((elapsed - MARQUEE_PAUSE) * MARQUEE_SPEED))
 
     ### Drawing primitives ###
 
@@ -2064,10 +2084,61 @@ class RadioInterface:
 
     ### Screens ###
 
+    def refresh(self, pressed):
+        # Draws the screen when it would look different from the frame shown. Most of the time
+        # nothing has changed since the last frame, and not drawing it again keeps the player
+        # light on the processor. pressed: whether a key or the mouse was used since the last call.
+        now = time.time()
+        values = self.live_values()
+        self.meter = self.meter_segments()
+        if (
+            pressed
+            # Menus and dialogs are drawn every frame. They aren't open for long.
+            or self.mode != "main"
+            or values != self.drawn_values
+            or self.screen.shown is None
+            # In case something that shows is missing from live_values
+            or now - self.drawn_at >= REDRAW_SECONDS
+        ):
+            self.drawn_at = now
+            self.draw()
+        elif self.meter != self.drawn_meter and self.meter_place:
+            self.draw_meter_only()
+        else:
+            return
+        self.drawn_values = values
+        self.drawn_meter = self.meter
+
+    def live_values(self):
+        # What the main screen shows that changes without a key press, other than the VU meter.
+        # Anything new that changes by itself has to be added here, or it shows up to a second late.
+        info = self.heard_song()
+        return (
+            (self.term.width, self.term.height),
+            self.station,
+            info.get("artist"),
+            info.get("song"),
+            self.played_text(info),
+            self.clock_texts(),
+            self.shown_message(),
+            self.song_info_missing(),
+            [self.marquee_offset(name) for name in self.scrolling],
+        )
+
+    def draw_meter_only(self):
+        # A frame where only the VU meter has changed. Drawn on top of the previous frame, as the
+        # meter moves many times a second and drawing everything else again costs much more.
+        y, x, width = self.meter_place
+        self.screen.patch((y, y + 1))
+        self.draw_level_meter(y, x, width)
+        self.screen.render()
+
     def draw(self):
         self.screen.begin()
         self.rows, self.cols = self.screen.height, self.screen.width
         self.zones = []
+        self.scrolling = []
+        self.meter_place = None
 
         # Room for the menu bar, the main window and its shadow, and the status line
         min_rows = self.window_height() + 3
@@ -2119,17 +2190,26 @@ class RadioInterface:
                 self.zone(0, x, visible_len(title) + 2, lambda i=i: self.click_menu(i))
             self.menu_x.append(x)
             x += visible_len(title) + 2
-        parts = []
-        if self.DATE:
-            parts.append(format_time(self.date_format))
-        if self.CLOCK:
-            parts.append(format_time(self.clock_format))
+        parts = self.clock_texts()
         # In a narrow terminal the date goes first, then the clock
         while parts and x + len("  ".join(parts)) + 2 > self.cols:
             parts.pop(0)
         if parts:
             text = "  ".join(parts)
             self.put(0, self.cols - len(text) - 2, text, "menu")
+
+    def clock_texts(self):
+        # The date and the clock as the menu bar shows them, those that are on
+        parts = []
+        if self.DATE:
+            parts.append(format_time(self.date_format))
+        if self.CLOCK:
+            parts.append(format_time(self.clock_format))
+        return parts
+
+    def shown_message(self):
+        # The message to show above the status line now, or None
+        return self.message if time.time() < self.message_until else None
 
     def draw_status_line(self):
         y = self.rows - 1
@@ -2152,9 +2232,10 @@ class RadioInterface:
             if key in HINT_KEYS:
                 self.zone(y, x, width, lambda k=HINT_KEYS[key]: self.handle_key(k))
             x += width + 2
-        if time.time() < self.message_until:
+        message = self.shown_message()
+        if message is not None:
             # A message shows for a moment on the row above, at its start
-            self.put(y - 1, 0, " " + clip(self.message, self.cols - 4) + " ", "menu_sel")
+            self.put(y - 1, 0, " " + clip(message, self.cols - 4) + " ", "menu_sel")
 
     def window_height(self):
         # The VU meter takes two more rows
@@ -2189,7 +2270,7 @@ class RadioInterface:
         number = self.stations.index(self.station) + 1
         self.put(top + 2, label_x, f"Station {number}", "label")
         self.put(top + 2, value_x, self.station, "value")
-        if not self.api.connected and time.time() - self.api.disconnected_since > METADATA_GRACE_SECONDS:
+        if self.song_info_missing():
             badge = " NO SONG INFO "
             self.put(top + 2, left + w - 3 - len(badge), badge, "warning")
         separator(top + 3)
@@ -2212,18 +2293,7 @@ class RadioInterface:
             self.put(top + 5, left + w - 3 - len(badge), badge, "badge")
 
         self.put(top + 6, label_x, "Played", "label")
-        if self.api.audioPlayer.error:
-            self.put(top + 6, value_x, " STREAM ERROR ", "error")
-        elif self.api.audioPlayer.reconnecting:
-            self.put(top + 6, value_x, " RECONNECTING ", "warning")
-        elif self.api.audioPlayer.no_output or self.api.audioPlayer.stuck:
-            self.put(top + 6, value_x, " NO AUDIO OUTPUT ", "error")
-        elif "started_at" in info:
-            seconds = max(0, int(time.time() - info["started_at"] - self.song_delay()))
-            minutes, seconds = divmod(seconds, 60)
-            self.put(top + 6, value_x, f"{minutes:02}:{seconds:02}", "value")
-        else:
-            self.put(top + 6, value_x, "--:--", "value")
+        self.put(top + 6, value_x, *self.played_text(info))
 
         separator(top + 7)
 
@@ -2240,22 +2310,54 @@ class RadioInterface:
 
         if self.VU_METER:
             # The channel letters line up with the labels above
-            self.draw_level_meter(top + 9, label_x, w - 8)
+            self.meter_place = (top + 9, label_x, self.meter_width())
+            self.draw_level_meter(*self.meter_place)
 
-    def draw_level_meter(self, y, x, space):
+    def song_info_missing(self):
+        # Whether the song info has been disconnected for long enough to say so
+        return not self.api.connected and time.time() - self.api.disconnected_since > METADATA_GRACE_SECONDS
+
+    def played_text(self, info):
+        # The Played row for the song info: (text, style). A problem with the audio shows there instead.
+        player = self.api.audioPlayer
+        if player.error:
+            return " STREAM ERROR ", "error"
+        if player.reconnecting:
+            return " RECONNECTING ", "warning"
+        if player.no_output or player.stuck:
+            return " NO AUDIO OUTPUT ", "error"
+        if "started_at" in info:
+            seconds = max(0, int(time.time() - info["started_at"] - self.song_delay()))
+            minutes, seconds = divmod(seconds, 60)
+            return f"{minutes:02}:{seconds:02}", "value"
+        return "--:--", "value"
+
+    def meter_width(self):
+        # The VU meter's width in segments. Each segment is 1 dB, so the colour zones start on whole
+        # segments. Only a window too narrow for that squeezes the scale into the space there is.
+        return min(min(60, self.term.width - 4) - 8, round(CEILING_DB - FLOOR_DB))
+
+    def meter_segments(self):
+        # What the VU meter shows now, for the left and the right channel: (how many segments are
+        # lit, which segment marks the peak). None when the meter is off or not available.
+        if not self.VU_METER or not self.level_meter.available:
+            return None
+        scale = CEILING_DB - FLOOR_DB
+        width = self.meter_width()
+        levels, peaks = self.level_meter.get()
+        return [
+            (round((level - FLOOR_DB) / scale * width), round((peak - FLOOR_DB) / scale * width) - 1)
+            for level, peak in zip(levels, peaks)
+        ]
+
+    def draw_level_meter(self, y, x, width):
         # Stereo LED meter. Bars show the average level, the lone lit segment is where the bar recently peaked.
-        # Each segment is 1 dB, so the colour zones start on whole segments. Only a window too narrow for
-        # that squeezes the scale into the space there is.
         if not self.level_meter.available:
             self.put(y, x, self.level_meter.missing, "label")
             return
-        levels, peaks = self.level_meter.get()
         scale = CEILING_DB - FLOOR_DB
-        width = min(space, round(scale))
-        for row, (channel, level, peak) in enumerate(zip("LR", levels, peaks)):
+        for row, (channel, (lit, hold)) in enumerate(zip("LR", self.meter)):
             self.put(y + row, x, channel, "label")
-            lit = round((level - FLOOR_DB) / scale * width)
-            hold = round((peak - FLOOR_DB) / scale * width) - 1
             for i in range(width):
                 db = FLOOR_DB + (i + 1) / width * scale
                 zone = "vu_high" if db > -6 else "vu_mid" if db > -12 else "vu_low"
