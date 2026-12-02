@@ -22,7 +22,7 @@ def user_dir(kind):
 SETTINGS_FILE = os.path.join(user_dir("config"), "settings.ini")
 LOG_FILE = os.path.join(user_dir("state"), "radio.log")
 # Recently played songs, kept across restarts
-HISTORY_FILE = os.path.join(user_dir("state"), "last-played.json")
+HISTORY_FILE = os.path.join(user_dir("state"), "recently-played.json")
 # Its name up to version 2.1.0. Renamed to the new one when found.
 OLD_HISTORY_FILE = os.path.join(user_dir("state"), "history.json")
 # The settings that come with the code. A new user's settings start as a copy of these.
