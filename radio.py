@@ -1487,13 +1487,25 @@ class RadioInterface:
             self.update_changed_at = time.time()
             self.mode = "update"
 
+    def find_update_download(self, tag):
+        # The file the player can install itself, if this copy is a stand-alone build. None if
+        # it isn't, or GitHub doesn't say: the dialog then tells how to update by hand.
+        if not updates.install_kind():
+            return None
+        try:
+            return updates.find_download(updates.fetch_downloads(tag, VERSION))
+        except updates.UpdateCheckError as e:
+            cause = f" ({e.__cause__!r})" if e.__cause__ else ""
+            detail = f" ({e.detail})" if e.detail else ""
+            self.logger.log.warning(f"Could not get the release's files: {e}{detail}{cause}")
+            return None
+
     def run_update_check(self, token, quiet=False):
         try:
-            version, url, downloads = updates.latest_release(VERSION)
+            version, url, tag = updates.latest_release(VERSION)
             if updates.is_newer(version, VERSION):
                 self.logger.log.info(f"Version {version} is out, this is {VERSION}: {url}")
-                # The file the player can install itself, if this copy is a stand-alone build
-                download = updates.find_download(downloads)
+                download = self.find_update_download(tag)
                 result = {"state": "newer", "version": version, "url": url, "download": download}
             else:
                 self.logger.log.debug(f"No newer version: the newest release is {version}, this is {VERSION}")
