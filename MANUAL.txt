@@ -315,10 +315,21 @@ NO AUDIO OUTPUT
 The player could not start on macOS
   It needs VLC in the Applications folder, as /Applications/VLC.app.
 
-The VU meter says it needs something
+The VU meter doesn't turn on
+  When the meter can't work, the player starts without it, and V says why.
   On Linux, it needs parec and pactl, which come with PulseAudio and PipeWire
-  (package pulseaudio-utils on Debian and Ubuntu). On macOS, it doesn't work
-  yet, and says "Not available on macOS". Turn it off with V.
+  (package pulseaudio-utils on Debian and Ubuntu). On macOS, it needs macOS
+  14.2 or newer, and permission to record audio.
+
+Recording audio on macOS
+  To measure the music, the VU meter records the player's own sound. The sound
+  is only measured, not saved or sent anywhere. With the meter off, nothing is
+  recorded.
+  macOS asks the first time the meter is on. The question names your terminal
+  app, not Nightride, as the player runs inside it. If you say no, the meter
+  turns off. To allow it later, turn the terminal on in System Settings >
+  Privacy & Security > Screen & System Audio Recording, then start the player
+  again.
 
 Clicks select text in cmd.exe
   The player turns off QuickEdit while it runs, so clicks reach it. If they
@@ -337,9 +348,9 @@ About the VU meter
   On Linux, it records the player's own audio from PulseAudio or PipeWire, and
   shows its average level. On Windows, it reads the same meter as the Windows
   volume mixer. That meter gives the loudest samples rather than the average,
-  so the player takes 9 dB off them to read like the Linux meter. Both measure
-  the music itself, so the volume doesn't change them, but they drop to zero
-  while muted.
+  so the player takes 9 dB off them to read like the Linux meter. On macOS, it
+  records the player's own sound, like on Linux. All of them measure the music
+  itself, so the volume doesn't change them, but they drop to zero while muted.
 
 
 Nightride player is free software under the GPL-3.0 license.

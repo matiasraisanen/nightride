@@ -83,7 +83,9 @@ There is no stand-alone program for macOS yet. Install the player with [uv](http
 
        nightride
 
-The VU meter doesn't work on macOS yet. Nobody has tried the player on a real Mac: GitHub tests it on a macOS machine of its own for each change, but only by playing a station without sound and starting the interface. Please [open an issue](https://github.com/matiasraisanen/nightride/issues) if something doesn't work.
+The VU meter needs macOS 14.2 or newer. To measure the music, it records the player's own sound, and nothing is saved or sent anywhere. macOS asks about this the first time, and the question names your terminal app, as the player runs inside it. If you say no, the player runs without the meter. With the meter off (V), nothing is recorded.
+
+The player is tested on GitHub's macOS machines, not on a real Mac, so please [open an issue](https://github.com/matiasraisanen/nightride/issues) if something doesn't work.
 
 ### From source
 
@@ -141,6 +143,7 @@ The icon is [windows/nightride.svg](./windows/nightride.svg), and [windows/night
 | [level_meter.py](./level_meter.py) | Measures the audio level for the VU meter |
 | [audio_streams.py](./audio_streams.py) | Finds the player's own audio stream in PulseAudio or PipeWire |
 | [win_audio.py](./win_audio.py) | Finds the player's own audio session on Windows, and reads its level |
+| [mac_audio.py](./mac_audio.py) | Records the player's own sound on macOS, for the VU meter |
 | [settings.py](./settings.py) | Reads and saves settings.ini, with defaults for anything missing |
 | [paths.py](./paths.py) | Where the settings, log and history files go |
 | [logger.py](./logger.py) | Logging, with old entries trimmed away |

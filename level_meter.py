@@ -69,19 +69,19 @@ class LevelMeter:
 
         if sys.platform == "win32":
             self.available = win_audio is not None
-            # What the meter shows when it isn't available
-            self.missing = "Needs pycaw"
+            # Why the meter isn't available, shown when trying to turn it on
+            self.missing = "VU meter needs pycaw"
             run = self.run_windows
         elif sys.platform == "darwin":
             self.available = mac_audio is not None and mac_audio.SUPPORTED
-            self.missing = "Not available on macOS" if mac_audio is None else "Needs macOS 14.2"
+            self.missing = "VU meter isn't available" if mac_audio is None else "VU meter needs macOS 14.2"
             run = self.run_mac
         else:
             self.available = bool(shutil.which("parec") and audio_streams.available())
-            self.missing = "Needs parec and pactl"
+            self.missing = "VU meter needs parec and pactl"
             run = self.run
         if not self.available:
-            self.logger.log.warning(f"VU meter: {self.missing}")
+            self.logger.log.warning(self.missing)
             return
 
         thread = threading.Thread(target=run)
@@ -292,7 +292,7 @@ class LevelMeter:
                     # Only silence since the start: macOS gives that when recording isn't allowed.
                     # Allowing it later takes a restart of the player.
                     self.logger.log.warning("VU meter: the recording is all silence. Is recording audio allowed?")
-                    self.missing = "Not allowed to record audio"
+                    self.missing = "VU meter needs permission to record audio"
                     self.available = False
                     return
                 buffers = 0

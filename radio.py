@@ -731,8 +731,9 @@ class RadioInterface:
         self.api = NightRideAPI(loglevel=loglevel, logfile=logfile)
         self.stations = self.api.stations
 
-        self.VU_METER = settings.get_bool(self.config, "SETTINGS", "vu_meter")
         self.level_meter = LevelMeter(loglevel=loglevel, logfile=logfile)
+        # Hidden when it can't work, but the setting is kept for when it can
+        self.VU_METER = settings.get_bool(self.config, "SETTINGS", "vu_meter") and self.level_meter.available
         self.level_meter.enabled = self.VU_METER
         self.MOUSE = settings.get_bool(self.config, "SETTINGS", "mouse")
         # The clock and date formats, and the lists to choose from, without broken ones
@@ -935,6 +936,7 @@ class RadioInterface:
                 self.show_found_update()
                 self.check_sync()
                 self.check_new_song()
+                self.check_level_meter()
                 self.save_last_volume()
                 self.update_title()
                 try:
@@ -1889,10 +1891,19 @@ class RadioInterface:
         self.notify("Muted" if self.muted else "Sound on")
 
     def toggle_vu_meter(self):
+        if not self.level_meter.available:
+            self.notify(self.level_meter.missing, kind="error")
+            return
         self.VU_METER = not self.VU_METER
         self.level_meter.enabled = self.VU_METER
         self.config.set("SETTINGS", "vu_meter", f"{self.VU_METER}")
         self.save_config(done=f"VU meter {'on' if self.VU_METER else 'off'}")
+
+    def check_level_meter(self):
+        # The meter can stop working while playing, e.g. when macOS doesn't allow recording. Hide it then.
+        if self.VU_METER and not self.level_meter.available:
+            self.VU_METER = False
+            self.notify(self.level_meter.missing, STATUS_MESSAGE_SECONDS * 4, kind="error")
 
     def set_theme(self, name):
         self.theme = self.saved_theme = name
@@ -2355,8 +2366,8 @@ class RadioInterface:
 
     def draw_level_meter(self, y, x, width):
         # Stereo LED meter. Bars show the average level, the lone lit segment is where the bar recently peaked.
-        if not self.level_meter.available:
-            self.put(y, x, self.level_meter.missing, "label")
+        if not self.level_meter.available or not self.meter:
+            # It stopped working just now. check_level_meter() hides it.
             return
         scale = CEILING_DB - FLOOR_DB
         for row, (channel, (lit, hold)) in enumerate(zip("LR", self.meter)):
@@ -2848,7 +2859,7 @@ def test_meter(player, level_meter):
     # The meter must show the sound, and the same level at full and half volume, since it shows
     # the music itself
     if not level_meter.available:
-        print(f"FAILED: the VU meter says {level_meter.missing!r}")
+        print(f"FAILED: {level_meter.missing}")
         return False
     full = average_level(level_meter, 4)
     if full <= FLOOR_DB:
