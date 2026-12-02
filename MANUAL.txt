@@ -81,7 +81,7 @@ Press F10, or Alt and the underlined letter of a menu, like Alt-R for Radio.
   Options   Clock, Date, Mouse, VU meter, and Settings
   Theme     The colour themes
   Help      Keys, User manual, Stream info, the Nightride.fm website, Check
-            for updates, About
+            for updates, Log file, About
 
 Check for updates asks GitHub whether a newer version of the player is out.
 If there is one, Open browser shows its page, where the Windows and Linux
@@ -285,7 +285,7 @@ edited by hand while the player is closed:
                         ID.
 
 The log is kept across restarts, with each start and exit marked. It keeps the
-last day, and at most about 1 MB.
+last day, and at most about 1 MB. Help > Log file opens it.
 
 
 12. TROUBLESHOOTING
