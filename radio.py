@@ -731,8 +731,9 @@ class RadioInterface:
         self.api = NightRideAPI(loglevel=loglevel, logfile=logfile)
         self.stations = self.api.stations
 
-        self.VU_METER = settings.get_bool(self.config, "SETTINGS", "vu_meter")
         self.level_meter = LevelMeter(loglevel=loglevel, logfile=logfile)
+        # Hidden when it can't work, but the setting is kept for when it can
+        self.VU_METER = settings.get_bool(self.config, "SETTINGS", "vu_meter") and self.level_meter.available
         self.level_meter.enabled = self.VU_METER
         self.MOUSE = settings.get_bool(self.config, "SETTINGS", "mouse")
         # The clock and date formats, and the lists to choose from, without broken ones
@@ -772,6 +773,7 @@ class RadioInterface:
         self.volume_changed_at = None
         self.muted = False
         self.api.audioPlayer.set_volume(self.volume)
+        self.level_meter.volume = self.volume
         self.station = self.config["SETTINGS"]["default_station"]
         if self.station == "last":
             self.station = self.config["SETTINGS"]["last_station"]
@@ -934,6 +936,7 @@ class RadioInterface:
                 self.show_found_update()
                 self.check_sync()
                 self.check_new_song()
+                self.check_level_meter()
                 self.save_last_volume()
                 self.update_title()
                 try:
@@ -1850,7 +1853,9 @@ class RadioInterface:
             self.set_station(self.stations[index])
 
     def apply_volume(self):
-        self.api.audioPlayer.set_volume(0 if self.muted else self.volume)
+        volume = 0 if self.muted else self.volume
+        self.api.audioPlayer.set_volume(volume)
+        self.level_meter.volume = volume
 
     def change_volume(self, step):
         # step is 1 or 10, up or down: see step_volume
@@ -1886,10 +1891,19 @@ class RadioInterface:
         self.notify("Muted" if self.muted else "Sound on")
 
     def toggle_vu_meter(self):
+        if not self.level_meter.available:
+            self.notify(self.level_meter.missing, kind="error")
+            return
         self.VU_METER = not self.VU_METER
         self.level_meter.enabled = self.VU_METER
         self.config.set("SETTINGS", "vu_meter", f"{self.VU_METER}")
         self.save_config(done=f"VU meter {'on' if self.VU_METER else 'off'}")
+
+    def check_level_meter(self):
+        # The meter can stop working while playing, e.g. when macOS doesn't allow recording. Hide it then.
+        if self.VU_METER and not self.level_meter.available:
+            self.VU_METER = False
+            self.notify(self.level_meter.missing, STATUS_MESSAGE_SECONDS * 4, kind="error")
 
     def set_theme(self, name):
         self.theme = self.saved_theme = name
@@ -2352,8 +2366,8 @@ class RadioInterface:
 
     def draw_level_meter(self, y, x, width):
         # Stereo LED meter. Bars show the average level, the lone lit segment is where the bar recently peaked.
-        if not self.level_meter.available:
-            self.put(y, x, self.level_meter.missing, "label")
+        if not self.level_meter.available or not self.meter:
+            # It stopped working just now. check_level_meter() hides it.
             return
         scale = CEILING_DB - FLOOR_DB
         for row, (channel, (lit, hold)) in enumerate(zip("LR", self.meter)):
@@ -2831,13 +2845,51 @@ def duration(seconds):
     return f"{seconds // 3600} h {seconds % 3600 // 60} min"
 
 
-def test_stream(station, sound=True):
+def average_level(level_meter, seconds):
+    # The meter's average level over some seconds, both channels together
+    readings = []
+    end = time.time() + seconds
+    while time.time() < end:
+        readings += level_meter.get()[0]
+        time.sleep(0.1)
+    return sum(readings) / len(readings)
+
+
+def test_meter(player, level_meter):
+    # The meter must show the sound, and the same level at full and half volume, since it shows
+    # the music itself
+    if not level_meter.available:
+        print(f"FAILED: {level_meter.missing}")
+        return False
+    full = average_level(level_meter, 4)
+    if full <= FLOOR_DB:
+        print("FAILED: the VU meter showed nothing")
+        return False
+    player.set_volume(50)
+    level_meter.volume = 50
+    time.sleep(1)
+    half = average_level(level_meter, 4)
+    print(f"VU meter: {full:.1f} dB at volume 100, {half:.1f} dB at volume 50")
+    # Music changes too, but a volume left in would take off 18 dB
+    if abs(full - half) > 6:
+        print("FAILED: the volume changes the VU meter's level")
+        return False
+    return True
+
+
+def test_stream(station, sound=True, meter=False, loglevel=logging.INFO):
     # Plays a station for a few seconds without the interface. Returns True if it played.
+    # With meter, the VU meter must show the sound too.
     from audio_player import AudioPlayer
 
     config = settings.load()
     vlc_args = () if sound else ("--aout=dummy",)
-    player = AudioPlayer(config["URLS"]["audio_stream_base_url"], vlc_args=vlc_args)
+    player = AudioPlayer(config["URLS"]["audio_stream_base_url"], loglevel=loglevel, vlc_args=vlc_args)
+    if meter:
+        # The meter is checked at full volume and then at half
+        player.set_volume(100)
+        level_meter = LevelMeter(loglevel=loglevel)
+        level_meter.enabled = True
     print(f"Connecting to {station}...")
     player.play(station)
     if not player.started.wait(20):
@@ -2846,8 +2898,13 @@ def test_stream(station, sound=True):
     print("Playing. Listening for 5 seconds...")
     time.sleep(5)
     ok = not player.dropped
+    if not ok:
+        print(f"FAILED: the stream stopped. See the log for details: {LOG_FILE}")
+    if meter and ok:
+        ok = test_meter(player, level_meter)
     player.shutdown()
-    print("OK" if ok else f"FAILED: the stream stopped. See the log for details: {LOG_FILE}")
+    if ok:
+        print("OK")
     return ok
 
 
@@ -2865,11 +2922,13 @@ def main():
     parser.add_argument("--debug", action="store_true", help="log every key press and more, for finding bugs")
     # With --test-stream: decode the stream but don't play it, for testing on machines without sound
     parser.add_argument("--no-sound", action="store_true", help=argparse.SUPPRESS)
+    # With --test-stream: check that the VU meter shows the sound
+    parser.add_argument("--test-meter", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
     try:
         if args.test_stream:
-            sys.exit(0 if test_stream(args.test_stream, sound=not args.no_sound) else 1)
+            sys.exit(0 if test_stream(args.test_stream, sound=not args.no_sound, meter=args.test_meter, loglevel=logging.DEBUG if args.debug else logging.INFO) else 1)
         # What an earlier update left behind
         updates.clean_up()
         interface = RadioInterface(loglevel=logging.DEBUG if args.debug else logging.INFO)
