@@ -10,7 +10,7 @@ import time
 import threading
 import settings
 from logger import Logger
-from paths import HISTORY_FILE, LOG_FILE
+from paths import HISTORY_FILE, LOG_FILE, OLD_HISTORY_FILE
 
 from audio_player import AudioPlayer
 
@@ -496,6 +496,9 @@ class NightRideAPI:
         # The songs saved by the last run, unless that was before a listening break. The file is
         # saved on every new song on any station, so its time is about when the last run stopped.
         try:
+            if os.path.exists(OLD_HISTORY_FILE) and not os.path.exists(HISTORY_FILE):
+                # Keeps its time
+                os.replace(OLD_HISTORY_FILE, HISTORY_FILE)
             saved_at = os.path.getmtime(HISTORY_FILE)
             if time.time() - saved_at > LISTENING_BREAK_SECONDS:
                 hours = (time.time() - saved_at) / 3600
