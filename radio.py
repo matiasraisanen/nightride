@@ -1421,6 +1421,7 @@ class RadioInterface:
                     ("~N~ightride.fm on web", None, self.open_website, False, False),
                     None,
                     ("~C~heck for updates...", None, self.check_for_updates, False, False),
+                    ("~L~og file", None, self.open_log, False, False),
                     ("~A~bout...", None, self.open_about, False, False),
                 ],
             ),
@@ -1723,6 +1724,17 @@ class RadioInterface:
         except OSError as e:
             self.logger.log.error(f"Could not open {target}: {e}")
             self.notify("Could not open the user manual", kind="error")
+
+    def open_log(self):
+        # Opens the log in the system's text editor
+        self.mode = "main"
+        self.logger.log.debug(f"Opening {LOG_FILE}")
+        try:
+            open_url(LOG_FILE)
+            self.notify("Opened the log file")
+        except OSError as e:
+            self.logger.log.error(f"Could not open {LOG_FILE}: {e}")
+            self.notify("Could not open the log file", kind="error")
 
     def open_help(self):
         self.mode = "help"
