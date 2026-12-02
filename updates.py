@@ -9,12 +9,18 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 
 import urllib3
 
 # Help > Check for updates: asks GitHub for the newest release. Drafts and pre-releases don't count.
 # The stand-alone builds can also download and install it, when the user chooses Update.
-RELEASES_URL = "https://api.github.com/repos/matiasraisanen/nightride/releases/latest"
+# This page redirects to the newest release's page, which has the version in its address. It is
+# asked instead of GitHub's API, which allows only 60 requests an hour from one address.
+LATEST_URL = "https://github.com/matiasraisanen/nightride/releases/latest"
+RELEASE_PAGE_PREFIX = "https://github.com/matiasraisanen/nightride/releases/tag/"
+# The API is asked only for a newer release's files, by a build that can install them
+API_RELEASE_URL = "https://api.github.com/repos/matiasraisanen/nightride/releases/tags/"
 # Downloads are taken only from the project's own releases
 DOWNLOAD_PREFIX = "https://github.com/matiasraisanen/nightride/releases/download/"
 TIMEOUT_SECONDS = 10
@@ -73,7 +79,10 @@ def answer_detail(response):
     try:
         message = json.loads(response.data)["message"]
     except (ValueError, KeyError, TypeError):
-        message = response.data.decode("utf-8", "replace")
+        message = response.data.decode("utf-8", "replace").strip()
+        # A whole web page says nothing in a log
+        if message.startswith("<"):
+            message = ""
     message = " ".join(str(message).split())[:300]
     # GitHub names the user's address when the request limit is used up. Logs get shared.
     message = ADDRESS.sub("[address]", message)
@@ -84,34 +93,55 @@ def answer_detail(response):
     return detail
 
 
-def latest_release(current_version):
-    # Returns (version, address of the release's page, its downloads) of the newest release on
-    # GitHub. Raises UpdateCheckError if it can't be found out.
+def ask_github(url, current_version, accept):
+    # One request to GitHub, without following redirects. Raises UpdateCheckError if it isn't answered.
     http = urllib3.PoolManager(timeout=urllib3.Timeout(TIMEOUT_SECONDS), retries=False)
     try:
-        response = http.request(
+        return http.request(
             "GET",
-            RELEASES_URL,
+            url,
             # GitHub wants a User-Agent naming the program
-            headers={"Accept": "application/vnd.github+json", "User-Agent": f"nightride/{current_version}"},
+            headers={"Accept": accept, "User-Agent": f"nightride/{current_version}"},
+            redirect=False,
         )
     except urllib3.exceptions.HTTPError as e:
         raise UpdateCheckError("Could not reach GitHub") from e
-    if response.status == 404:
-        raise UpdateCheckError("GitHub has no releases yet", answer_detail(response))
+
+
+def latest_release(current_version):
+    # Returns (version, address of the release's page, its tag) of the newest release on GitHub.
+    # Raises UpdateCheckError if it can't be found out.
+    response = ask_github(LATEST_URL, current_version, "text/html")
+    if response.status >= 400:
+        raise UpdateCheckError(f"GitHub answered with error {response.status}", answer_detail(response))
+    url = response.headers.get("location") if 300 <= response.status < 400 else None
+    if not url:
+        raise UpdateCheckError("GitHub's answer didn't make sense", answer_detail(response))
+    url = urllib.parse.urljoin(LATEST_URL, url)
+    if not url.startswith(RELEASE_PAGE_PREFIX):
+        # Without releases, GitHub redirects to the empty list of them
+        if url.rstrip("/") == LATEST_URL.rsplit("/", 1)[0]:
+            raise UpdateCheckError("GitHub has no releases yet")
+        # The page is opened in the browser, so only the project's own
+        raise UpdateCheckError("GitHub's answer didn't make sense", f"HTTP {response.status} to {url[:200]}")
+    tag = urllib.parse.unquote(url[len(RELEASE_PAGE_PREFIX):])
+    if parse_version(tag) is None:
+        raise UpdateCheckError(f"The newest release, {tag[:40]}, has no version number")
+    return tag.lstrip("v"), url, tag
+
+
+def fetch_downloads(tag, current_version):
+    # Asks GitHub's API for the files of the release with this tag. Returns what release_downloads
+    # does. Raises UpdateCheckError if it can't be found out.
+    url = API_RELEASE_URL + urllib.parse.quote(tag, safe="")
+    response = ask_github(url, current_version, "application/vnd.github+json")
     if response.status != 200:
         raise UpdateCheckError(f"GitHub answered with error {response.status}", answer_detail(response))
     try:
         release = json.loads(response.data)
-        tag, url = release["tag_name"], release["html_url"]
-    except (ValueError, KeyError, TypeError) as e:
+    except ValueError as e:
         raise UpdateCheckError("GitHub's answer didn't make sense") from e
-    if parse_version(tag) is None:
-        raise UpdateCheckError(f"The newest release, {tag}, has no version number")
-    # The page is opened in the browser, so only GitHub's own
-    if not isinstance(url, str) or not url.startswith("https://github.com/"):
-        raise UpdateCheckError("GitHub's answer didn't make sense")
-    return tag.lstrip("v"), url, release_downloads(release)
+    return release_downloads(release)
 
 
 def release_downloads(release):
