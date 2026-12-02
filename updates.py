@@ -32,13 +32,20 @@ PARTIAL_PREFIX = ".nightride-update-"
 LEFTOVER_SECONDS = 60 * 60
 
 
+# An IPv4 or IPv6 address in GitHub's message
+ADDRESS = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b|(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![0-9A-Fa-f:])")
+
+
 class UpdateError(Exception):
     # Why checking or updating didn't work, in words for the dialog
     pass
 
 
 class UpdateCheckError(UpdateError):
-    pass
+    # detail is for the log: what GitHub answered, when it did
+    def __init__(self, message, detail=None):
+        super().__init__(message)
+        self.detail = detail
 
 
 class UpdateCancelled(UpdateError):
@@ -61,6 +68,22 @@ def is_newer(latest, current):
     return latest is not None and current is not None and latest > current
 
 
+def answer_detail(response):
+    # GitHub's answer in one line for the log: the status, its message and the request limit
+    try:
+        message = json.loads(response.data)["message"]
+    except (ValueError, KeyError, TypeError):
+        message = response.data.decode("utf-8", "replace")
+    message = " ".join(str(message).split())[:300]
+    # GitHub names the user's address when the request limit is used up. Logs get shared.
+    message = ADDRESS.sub("[address]", message)
+    detail = f"HTTP {response.status}: {message}" if message else f"HTTP {response.status}"
+    limit, left = response.headers.get("x-ratelimit-limit"), response.headers.get("x-ratelimit-remaining")
+    if limit and left:
+        detail += f" [{left} of {limit} requests left]"
+    return detail
+
+
 def latest_release(current_version):
     # Returns (version, address of the release's page, its downloads) of the newest release on
     # GitHub. Raises UpdateCheckError if it can't be found out.
@@ -75,12 +98,9 @@ def latest_release(current_version):
     except urllib3.exceptions.HTTPError as e:
         raise UpdateCheckError("Could not reach GitHub") from e
     if response.status == 404:
-        raise UpdateCheckError("GitHub has no releases yet")
-    if response.status in (403, 429):
-        # Without signing in, GitHub allows 60 requests an hour from one address
-        raise UpdateCheckError("GitHub says to try again later")
+        raise UpdateCheckError("GitHub has no releases yet", answer_detail(response))
     if response.status != 200:
-        raise UpdateCheckError(f"GitHub answered with error {response.status}")
+        raise UpdateCheckError(f"GitHub answered with error {response.status}", answer_detail(response))
     try:
         release = json.loads(response.data)
         tag, url = release["tag_name"], release["html_url"]

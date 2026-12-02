@@ -1484,7 +1484,9 @@ class RadioInterface:
                 result = {"state": "current"}
         except updates.UpdateCheckError as e:
             cause = f" ({e.__cause__!r})" if e.__cause__ else ""
-            self.logger.log.warning(f"Could not check for updates: {e}{cause}")
+            # What GitHub answered, if it did
+            detail = f" ({e.detail})" if e.detail else ""
+            self.logger.log.warning(f"Could not check for updates: {e}{detail}{cause}")
             result = {"state": "error", "error": str(e)}
         except Exception:
             self.logger.log.exception("Could not check for updates")
