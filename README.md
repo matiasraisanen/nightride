@@ -5,7 +5,7 @@ A terminal player for [Nightride FM](https://nightride.fm/) synthwave radio, in 
 ![The player: the main screen, the theme preview, browsing the stations and changing the volume](./images/player.gif)
 
 - All the Nightride FM stations, with the song playing now and the last 10 played
-- Find the song on Bandcamp, Spotify, YouTube or Google
+- Look up any song on Bandcamp and elsewhere
 - A stereo VU meter, and seven colour themes
 - Keyboard and mouse
 - Updates itself from the Help menu, when you say so
