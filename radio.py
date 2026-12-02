@@ -2,6 +2,7 @@ import argparse
 import base64
 import logging
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -568,6 +569,14 @@ def describe_notifications(kinds):
 UPDATE_KEY_PAUSE_SECONDS = 0.5
 
 
+def describe_install():
+    # How this copy of the player was installed, for the first line of the log
+    if not getattr(sys, "frozen", False):
+        # From source, or installed with uv
+        return f"Python {platform.python_version()}"
+    return "installed" if updates.install_kind() == "windows" else "stand-alone"
+
+
 def update_instructions():
     # How to update a copy of the player that can't update itself, for the Check for updates dialog
     if getattr(sys, "frozen", False):
@@ -711,14 +720,15 @@ def format_time(fmt):
 class RadioInterface:
     def __init__(self, loglevel=logging.INFO, logfile: str = LOG_FILE):
         self.logger = Logger(
-            module_name=__name__,
+            # Not __name__: that is "__main__" when started as radio.py, and "radio" as the command
+            module_name="radio",
             log_file=logfile,
             log_level=loglevel,
             streamhandler=False,
             filehandler=True,
         )
         # The log is kept across restarts, so mark where each run starts and ends
-        self.logger.log.info("===== Player started =====")
+        self.logger.log.info(f"===== Player started: {VERSION}, {describe_install()}, {platform.platform()} =====")
         # An error that ends a thread goes to the log, not over the screen
         threading.excepthook = self.log_thread_error
 
@@ -1469,7 +1479,7 @@ class RadioInterface:
                 download = updates.find_download(downloads)
                 result = {"state": "newer", "version": version, "url": url, "download": download}
             else:
-                self.logger.log.info(f"No newer version: the newest release is {version}, this is {VERSION}")
+                self.logger.log.debug(f"No newer version: the newest release is {version}, this is {VERSION}")
                 result = {"state": "current"}
         except updates.UpdateCheckError as e:
             cause = f" ({e.__cause__!r})" if e.__cause__ else ""
