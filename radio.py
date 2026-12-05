@@ -605,7 +605,18 @@ def open_url(url):
     # Opens url in the default browser, or a file in its default app. Browsers started from a terminal can print messages to it,
     # which would mess up the interface, so their output goes nowhere.
     if sys.platform == "win32":
-        os.startfile(url)
+        # A program started straight from here can attach to our console and print over the
+        # interface, as VS Code does. So Windows' own opener is started without a console, and
+        # the program it starts gets none either. The rest of the command line is the target as
+        # it is: quotes would be taken as part of it.
+        rundll32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "rundll32.exe")
+        subprocess.Popen(
+            f'"{rundll32}" url.dll,FileProtocolHandler {url}',
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=subprocess.DETACHED_PROCESS,
+        )
     elif sys.platform == "darwin":
         subprocess.Popen(["open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     elif shutil.which("xdg-open"):
