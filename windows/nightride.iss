@@ -26,6 +26,9 @@ OutputDir=..\dist
 OutputBaseFilename=nightride-setup
 Compression=lzma2
 SolidCompression=yes
+; Keeps the files' times the same in every time zone. VLC's plugin cache (build.ps1) holds the time
+; of each plugin, and VLC drops the cache and reads every plugin at each start if they differ.
+TimeStampsInUTC=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\nightride.exe
 SetupIconFile=nightride.ico
