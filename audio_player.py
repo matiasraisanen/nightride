@@ -42,12 +42,14 @@ MAX_LAG_SECONDS = 60
 VLC_LOG_READ_BYTES = 64 * 1024
 # Past this size the file is emptied, as a stream that fails for days keeps adding to it
 VLC_LOG_MAX_BYTES = 1024 * 1024
-# These say nothing new: two follow every failure, and the last comes whenever a stream is closed,
-# also when the user changes the station
+# These say nothing new: two follow every failure, the third comes whenever a stream is closed,
+# also when the user changes the station, and the last come at every start of the stand-alone
+# builds, which leave VLC's video plugins out
 VLC_LOG_SKIP = (
     "main error: Your input can't be opened",
     "main error: VLC is unable to open the MRL",
     "http error: local stream 1 error: Cancellation",
+    "main error: option vmem-",
 )
 # Standard MP3 bitrates, in kbit/s. VLC's measured rate is rounded to the nearest one.
 MP3_BITRATES = [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
