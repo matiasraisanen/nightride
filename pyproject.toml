@@ -1,6 +1,6 @@
 [project]
 name = "nightride"
-version = "2.2.0"
+version = "2.2.1"
 description = "MS-DOS style terminal player for Nightride FM synthwave radio"
 readme = "README.md"
 license = "GPL-3.0-only"
