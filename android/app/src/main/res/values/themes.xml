@@ -1,0 +1,8 @@
+<resources>
+    <!-- The window before Compose draws: the desktop colour of the Synthwave theme -->
+    <style name="Theme.Nightride" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/desktop</item>
+        <item name="android:statusBarColor">@color/desktop</item>
+        <item name="android:navigationBarColor">@color/desktop</item>
+    </style>
+</resources>
